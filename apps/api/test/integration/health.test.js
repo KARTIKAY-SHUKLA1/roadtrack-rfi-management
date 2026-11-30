@@ -5,8 +5,13 @@ import { createApp } from '../../src/app.js';
 import { createDb } from '../../src/lib/db.js';
 
 // Integration tests run only against an explicitly configured database
-// (PostgreSQL 17 service in CI). They are skipped, not failed, otherwise.
+// (PostgreSQL 17 service in CI). Locally they are skipped, not failed,
+// when TEST_DATABASE_URL is absent; CI sets REQUIRE_INTEGRATION_DB=true
+// so a missing database can never turn into a silently green build.
 const url = process.env.TEST_DATABASE_URL;
+if (!url && process.env.REQUIRE_INTEGRATION_DB === 'true') {
+  throw new Error('REQUIRE_INTEGRATION_DB is set but TEST_DATABASE_URL is missing');
+}
 
 describe.skipIf(!url)('health endpoint against a real PostgreSQL', () => {
   const db = url ? createDb({ connectionString: url }) : null;
