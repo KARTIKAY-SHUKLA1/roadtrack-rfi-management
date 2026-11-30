@@ -1,0 +1,18 @@
+# Normalise line endings to LF in the repository and in working trees,
+# so shell scripts and config files work inside Linux containers even
+# when the repository is checked out on Windows.
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.conf text eol=lf
+
+# Binary files: never touch line endings
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.woff binary
+*.woff2 binary

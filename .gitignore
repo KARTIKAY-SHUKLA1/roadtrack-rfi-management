@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment files: never commit real configuration or secrets.
+# .env.example is the documented template and IS committed.
+.env
+.env.*
+!.env.example
+
+# Private / reference material that must stay out of the repository
+/*.pdf
+
+# Generated code
+**/generated/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Test and tooling artefacts
+.vitest/
+playwright-report/
+test-results/
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
