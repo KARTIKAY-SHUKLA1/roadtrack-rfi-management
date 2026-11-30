@@ -1,0 +1,27 @@
+{
+  "name": "@roadtrack/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RoadTrack REST API (Express)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "vitest run test/unit",
+    "test:integration": "vitest run test/integration"
+  },
+  "devDependencies": {
+    "supertest": "7.3.2",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@roadtrack/shared": "0.1.0",
+    "express": "5.3.0",
+    "helmet": "8.3.0",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "zod": "4.6.7"
+  }
+}
