@@ -1,0 +1,66 @@
+# RoadTrack: one-command start
+#   docker compose up --build        then open http://localhost:8080
+#
+# Defaults below are for LOCAL DEVELOPMENT ONLY. Override them through a
+# .env file (see .env.example); never use these values in production.
+name: roadtrack
+
+services:
+  db:
+    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: roadtrack
+      POSTGRES_USER: ${POSTGRES_USER:-roadtrack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-roadtrack_dev_only}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-roadtrack_app_dev_only}
+      TZ: UTC
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d roadtrack']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 4000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://roadtrack_app:${APP_DB_PASSWORD:-roadtrack_app_dev_only}@db:5432/roadtrack
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:4000/api/v1/health > /dev/null || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - '${WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8080/ > /dev/null || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  db-data:

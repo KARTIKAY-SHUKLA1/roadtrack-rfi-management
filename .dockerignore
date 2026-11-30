@@ -1,0 +1,15 @@
+# Keep build contexts small and free of secrets or local artefacts.
+**/node_modules
+**/dist
+**/coverage
+**/generated
+.git
+.github
+docs
+*.md
+*.pdf
+.env
+.env.*
+**/*.log
+.vscode
+.idea
