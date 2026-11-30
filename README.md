@@ -4,7 +4,7 @@
 
 Contractors raise Requests for Inspection (RFIs) for one road layer on a chainage range. Engineers inspect and approve, reject, partly approve, or later revoke them. Progress is derived **only** from approved RFIs, the order of layers (Embankment → Subgrade → GSB → WMM → DBM → BC) is enforced on the server along the chainage, and a revoked approval puts every upper-layer RFI on that stretch **at risk** while keeping the full history.
 
-> **Status: Milestone M0 (project foundation).** The monorepo, API and web skeletons, Docker Compose stack and CI are in place. Domain features arrive milestone by milestone (see [Roadmap](#roadmap)).
+> **Status: Milestone M0 (project foundation) is complete.** The monorepo, API and web skeletons, Docker Compose stack and CI are in place and verified in CI. Domain features arrive milestone by milestone (see [Roadmap](#roadmap)).
 
 ---
 
@@ -103,16 +103,18 @@ docs/              Architecture and design decisions
 
 ## Engineering workflow
 
-- `main` holds stable releases, `develop` is for integration, and `feature/*` branches come from `develop`.
-- Changes reach `develop` and `main` only through reviewed pull requests (merge commits).
-- Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
-- CI runs on every push and pull request.
+- **`main` is the primary development branch.** Work is committed in small, meaningful steps and pushed directly to `main` once the relevant tests pass locally.
+- **Short-lived feature branches** are used only when genuinely needed (for example, a risky change that should be verified by CI before it reaches `main`). They are merged back into `main` and then removed.
+- **History is never rewritten** on `main`: no force-pushes.
+- **Commits** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`, `build:`, `ci:`).
+- **Authorship:** every commit is authored and committed by the project owner. Author and committer identity are checked before each push, and commit messages carry no AI co-author attribution.
+- **CI** (GitHub Actions) runs on every push to `main`: lint, format check, unit tests, build, PostgreSQL integration tests and the Docker Compose smoke test.
 
 ## Roadmap
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M0 | Monorepo, API and web skeletons, Docker Compose, CI, architecture docs | in progress |
+| M0 | Monorepo, API and web skeletons, Docker Compose, CI, architecture docs | done |
 | M1 | Domain core: chainage maths, state machine, layer rules, partial split, cascade, progress | planned |
 | M2 | Database schema, migrations, constraints, seed data | planned |
 | M3 | Authentication, CSRF protection, role-based access | planned |

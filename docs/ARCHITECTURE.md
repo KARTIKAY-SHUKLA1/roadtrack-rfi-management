@@ -512,10 +512,18 @@ docker compose up --build
 
 ## 20. Engineering workflow
 
-- **Branches:** `main` (stable), `develop` (integration), `feature/*` from `develop`. Changes are merged through reviewed GitHub pull requests using merge commits.
+The project uses a **main-only** workflow, suited to a single owner delivering in milestones.
+
+- **Branch:** `main` is the primary development branch. Each meaningful, tested step is committed and pushed directly to `main`.
+- **Feature branches:** short-lived and used only when genuinely needed, for example when a risky change should pass CI before it reaches `main`. Such a branch is merged back into `main` (fast-forward where possible) and then removed.
+- **No history rewriting:** `main` is never force-pushed.
+- **Before every commit:** the relevant checks run locally (lint, format check, unit tests, and build where the change affects it). A change is not described as tested unless its tests actually ran.
+- **Before every push:** author **and** committer identity are verified to be the project owner. A repository-local `commit-msg` hook rejects AI co-author trailers. Commit messages carry no AI attribution.
 - **Commits:** Conventional Commits, small and frequent, with tests in the same commit as the code they cover.
-- **CI:** GitHub Actions on every push and pull request runs lint, format check, unit tests, integration tests on PostgreSQL 17, the web build, and a Docker Compose smoke test.
+- **CI:** GitHub Actions on every push to `main` (and to any feature branch) runs lint, format check, unit tests, the web build, integration tests on PostgreSQL 17 and a Docker Compose smoke test. A milestone is complete only when CI is green on `main`.
 - Never committed: `.env` files, secrets, the assignment PDF, build output.
+
+*History:* M0 was developed on `feature/m0-foundation` under an earlier `main`/`develop`/pull-request model and then fast-forwarded into `main`. The workflow was simplified to the main-only model above after M0.
 
 ---
 
