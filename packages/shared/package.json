@@ -1,0 +1,16 @@
+{
+  "name": "@roadtrack/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Code shared by the RoadTrack API and web app (constants, chainage utilities, validation schemas)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

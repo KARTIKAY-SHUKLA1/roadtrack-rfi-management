@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+coverage/
+**/generated/
+package-lock.json
+# Markdown is hand-formatted (wide tables); keep diffs readable.
+*.md
