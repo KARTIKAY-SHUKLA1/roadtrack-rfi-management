@@ -7,6 +7,7 @@
 // (errors.js, transactions.js) and their unit tests work without generation.
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/prisma/index.js';
+import { withUtcSession } from './connection.js';
 
 /**
  * Creates a Prisma Client backed by a `pg` pool.
@@ -25,8 +26,8 @@ export function createPrisma({ connectionString, max = 10 }) {
   // an offset, i.e. as UTC wall-clock time. If the session TimeZone were not
   // UTC, PostgreSQL would read them as local time and store shifted instants
   // (observed: a server whose TimeZone was not UTC stored 09:30Z shifted by
-  // its UTC offset), which SQL,
-  // triggers and plain `pg` readers would see. Pin every session to UTC.
-  const adapter = new PrismaPg({ connectionString, max, options: '-c TimeZone=UTC' });
+  // its UTC offset), which SQL, triggers and plain `pg` readers would see.
+  // Pin every session to UTC.
+  const adapter = new PrismaPg({ connectionString: withUtcSession(connectionString), max });
   return new PrismaClient({ adapter });
 }
