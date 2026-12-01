@@ -173,6 +173,24 @@ describe('structural invariants', () => {
   });
 });
 
+describe('REWORK_WITHIN_REVOCATION without a revocation id', () => {
+  it('reports a rework revision that does not name its revocation', () => {
+    const state = sound({
+      rfis: [
+        rfi('Rw', L.GSB, 'DRAFT', 100, 300, {
+          parentId: 'G',
+          rootId: 'G',
+          revision: 1,
+          origin: 'REVOCATION_REWORK',
+        }),
+      ],
+    });
+    expect(checkRevisionTree(state)).toEqual([
+      { invariant: 'REWORK_WITHIN_REVOCATION', rfiId: 'Rw', originRevocationId: null },
+    ]);
+  });
+});
+
 describe('checkInvariants', () => {
   it('collects every breach in a fixed order, frozen', () => {
     const state = sound({

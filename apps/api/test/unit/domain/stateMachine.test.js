@@ -716,6 +716,22 @@ describe('advertised actions succeed with a valid payload', () => {
   });
 });
 
+describe('scope message for a package without a code', () => {
+  it('names the package by its id', () => {
+    const pkg = { id: 7, contractorCompanyId: 10 };
+    const err = errorOf(() =>
+      assertTransition(
+        rfiIn('INSPECTED', { packageId: 7 }),
+        'approve',
+        ACTORS['engineer of another package'],
+        pkg,
+      ),
+    );
+    expect(err.code).toBe('FORBIDDEN_SCOPE');
+    expect(err.message).toBe('You are not assigned to package 7');
+  });
+});
+
 describe('domain entry point', () => {
   it('re-exports the state machine', () => {
     expect(domain.assertTransition).toBe(assertTransition);

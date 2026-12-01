@@ -599,6 +599,103 @@ describe('state validation', () => {
   });
 });
 
+describe('state validation: RFIs, segments and flags', () => {
+  it.each([
+    [
+      'an RFI without an id',
+      (st) => ({ ...st, rfis: [...st.rfis, { ...rfi('X', L.GSB, 'DRAFT', 0, 10), id: '' }] }),
+      /needs a text id/,
+    ],
+    ['a null RFI', (st) => ({ ...st, rfis: [...st.rfis, null] }), /needs a text id/],
+    [
+      'an RFI with an invalid range',
+      (st) => ({ ...st, rfis: [...st.rfis, rfi('X', L.GSB, 'DRAFT', 5, 5)] }),
+      /"X" has an invalid range/,
+    ],
+    [
+      'a segment on a different layer than its RFI',
+      (st) => ({
+        ...st,
+        rfis: [...st.rfis, rfi('X', L.GSB, 'APPROVED', 0, 10)],
+        segments: [...st.segments, seg('sX', 'X', L.WMM, 0, 10, 0)],
+      }),
+      /different layer than its RFI/,
+    ],
+  ])('refuses %s', (_label, change, message) => {
+    const err = errorOf(() => supersededFlags(change(base())));
+    expect(err.code).toBe('VALIDATION');
+    expect(err.message).toMatch(message);
+  });
+
+  it('refuses an APPROVED RFI that has no approval segment when its live range is needed', () => {
+    const state = base([rfi('W', L.WMM, 'APPROVED', 10000, 10500)], [], {
+      flags: [flag('F', 'W', L.WMM, 10000, 10100, T(2))],
+    });
+    expect(errorOf(() => supersededFlags(state)).message).toBe(
+      'RFI "W" is APPROVED but has no approval segment',
+    );
+  });
+
+  it.each([
+    ['supersededFlags', (st) => supersededFlags(st)],
+    ['checkClearFlag', (st) => checkClearFlag({ ...st, flagId: 'F', note: 'n' })],
+    ['checkResolveByRevoke', (st) => checkResolveByRevoke({ ...st, flagId: 'F' })],
+    ['flagRevocationRanges', (st) => flagRevocationRanges({ ...st, flagId: 'F' })],
+  ])('%s refuses a flag that refers to an unknown RFI', (_label, call) => {
+    const state = base([], [], { flags: [flag('F', 'ghost', L.WMM, 10000, 10100, T(2))] });
+    expect(errorOf(() => call(state)).message).toBe('Risk flag "F" refers to an unknown RFI');
+  });
+});
+
+describe('deterministic ordering of equal chainage', () => {
+  it('flags starting at the same metre on the same layer are ordered by RFI id', () => {
+    const rfis = [
+      rfi('Wc', L.WMM, 'SUBMITTED', 10000, 10100),
+      rfi('Wa', L.WMM, 'SUBMITTED', 10000, 10200),
+      rfi('Wb', L.WMM, 'SUBMITTED', 10000, 10300),
+    ];
+    for (const order of [rfis, [...rfis].reverse()]) {
+      const plan = revoke(base(order), r(10000, 10500));
+      expect(plan.flagsToRaise.map((f) => f.rfiId)).toEqual(['Wa', 'Wb', 'Wc']);
+    }
+  });
+});
+
+describe('deterministic ordering of affected drafts', () => {
+  it('drafts on the same layer are ordered by chainage, then by RFI id', () => {
+    const drafts = [
+      rfi('Wz', L.WMM, 'DRAFT', 10300, 10400),
+      rfi('Wb', L.WMM, 'DRAFT', 10100, 10200),
+      rfi('Wa', L.WMM, 'DRAFT', 10100, 10150),
+      rfi('Dd', L.DBM, 'DRAFT', 10000, 10100),
+    ];
+    for (const order of [drafts, [...drafts].reverse()]) {
+      const plan = revoke(base(order), r(10000, 10500));
+      expect(plan.affectedDrafts.map((d) => d.rfiId)).toEqual(['Wa', 'Wb', 'Wz', 'Dd']);
+    }
+  });
+});
+
+describe('checkClearFlag: nothing left to protect', () => {
+  it('a flag with no live metres left only needs the note (it would normally be superseded)', () => {
+    const state = base(
+      [rfi('W', L.WMM, 'PARTLY_APPROVED', 10000, 10500)],
+      [seg('sW', 'W', L.WMM, 10000, 10200, T(2))],
+      { flags: [flag('F', 'W', L.WMM, 10300, 10400, T(3))] },
+    );
+    expect(checkClearFlag({ ...state, flagId: 'F', note: 'n' })).toEqual([]);
+  });
+
+  it('a flag on the bottom layer has no lower layer to check', () => {
+    const state = emptyState({
+      asOf: T(5),
+      rfis: [rfi('E', L.EMBANKMENT, 'SUBMITTED', 0, 100)],
+      flags: [flag('F', 'E', L.EMBANKMENT, 0, 100, T(1))],
+    });
+    expect(checkClearFlag({ ...state, flagId: 'F', note: 'n' })).toEqual([]);
+  });
+});
+
 describe('domain entry point', () => {
   it('re-exports the cascade functions', () => {
     expect(domain.revocationImpact).toBe(revocationImpact);

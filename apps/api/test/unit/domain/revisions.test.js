@@ -558,6 +558,24 @@ describe('partial-approval split (properties)', () => {
   });
 });
 
+describe('planRevisionChildren: parent identity fields', () => {
+  it.each([
+    ['without a rootId', { rootId: '' }, /text rootId/],
+    ['with a negative revision', { revision: -1 }, /revision as a whole number/],
+    ['with a fractional revision', { revision: 0.5 }, /revision as a whole number/],
+  ])('refuses a parent %s', (_label, over, message) => {
+    const err = errorOf(() =>
+      planRevisionChildren({
+        parent: rfi(over),
+        origin: 'REJECTION_REVISION',
+        maxRevisionInTree: 3,
+      }),
+    );
+    expect(err.code).toBe('VALIDATION');
+    expect(err.message).toMatch(message);
+  });
+});
+
 describe('domain entry point', () => {
   it('re-exports the revision functions', () => {
     expect(domain.formatRfiNumber).toBe(formatRfiNumber);

@@ -52,30 +52,14 @@ function invalid(message) {
   return new DomainError(ERROR_CODES.VALIDATION, message);
 }
 
-/** Joins touching segments that have the same status (never different ones). */
-function mergeAdjacent(segments) {
-  const merged = [];
-  for (const seg of segments) {
-    const last = merged[merged.length - 1];
-    if (last && last.status === seg.status && last.range.end === seg.range.start) {
-      merged[merged.length - 1] = {
-        status: seg.status,
-        range: { start: last.range.start, end: seg.range.end },
-      };
-    } else {
-      merged.push(seg);
-    }
-  }
-  return merged.map(({ range, status }) =>
-    Object.freeze({ range: Object.freeze({ start: range.start, end: range.end }), status }),
-  );
-}
-
 /**
  * Paints `extent` by priority: each metre gets the highest-priority status
  * whose ranges cover it, or NOT_STARTED. Result: chainage-ordered, gap-free,
- * non-overlapping segments covering exactly `extent`, with touching segments
- * of the same status merged.
+ * non-overlapping segments covering exactly `extent`.
+ *
+ * Touching segments always differ in status, without a separate merge step:
+ * the pieces of one status are an intersection of normalized lists, and
+ * normalized lists never contain touching ranges.
  * @param {import('./types.js').Range} extent the stretch to paint
  * @param {Partial<Record<string, ReadonlyArray<import('./types.js').Range>>>} rangesByStatus
  *   ranges per paintable status (any may be omitted; NOT_STARTED is implied)
@@ -102,11 +86,11 @@ export function paintRanges(extent, rangesByStatus) {
       status === STRIP_STATUS.NOT_STARTED
         ? remaining
         : intersect(remaining, normalize(rangesByStatus[status] ?? []));
-    for (const range of painted) pieces.push({ range, status });
+    for (const range of painted) pieces.push(Object.freeze({ range, status }));
     remaining = subtract(remaining, painted);
   }
   pieces.sort((a, b) => a.range.start - b.range.start);
-  return Object.freeze(mergeAdjacent(pieces));
+  return Object.freeze(pieces);
 }
 
 /** The ranges that apply to each paintable status on one layer. */

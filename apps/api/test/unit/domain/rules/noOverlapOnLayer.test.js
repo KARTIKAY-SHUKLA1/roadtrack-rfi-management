@@ -76,6 +76,23 @@ describe('noOverlapOnLayer: open RFIs reserve their range', () => {
   });
 });
 
+describe('noOverlapOnLayer: deterministic order', () => {
+  it('conflicting RFIs starting at the same metre are ordered by id', () => {
+    const rfis = [
+      rfi('Rc', L.WMM, 'SUBMITTED', 10000, 10100),
+      rfi('Ra', L.WMM, 'SCHEDULED', 10000, 10200),
+      rfi('Rb', L.WMM, 'INSPECTED', 10000, 10300),
+    ];
+    for (const order of [rfis, [...rfis].reverse()]) {
+      expect(noOverlapOnLayer(ctx({ rfis: order })).map((v) => v.details.rfiId)).toEqual([
+        'Ra',
+        'Rb',
+        'Rc',
+      ]);
+    }
+  });
+});
+
 describe('noOverlapOnLayer: approved coverage', () => {
   it('blocks a range overlapping effective approved coverage', () => {
     const c = ctx({ range: r(10200, 10800), segments: [seg('W', L.WMM, 10000, 10500)] });

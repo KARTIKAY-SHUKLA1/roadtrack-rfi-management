@@ -206,6 +206,32 @@ describe('malformed context is a programming error (VALIDATION, thrown)', () => 
   });
 });
 
+describe('malformed RFIs in the context', () => {
+  it.each([
+    ['a null RFI', [null], /rfis\[0\] must be an object/],
+    [
+      'an RFI without an id',
+      [{ ...rfi('X', L.WMM, 'DRAFT', 0, 1), id: '' }],
+      /rfis\[0\] needs a text id/,
+    ],
+    [
+      'an RFI with layerId 0',
+      [{ ...rfi('X', L.WMM, 'DRAFT', 0, 1), layerId: 0 }],
+      /invalid layerId/,
+    ],
+  ])('refuses %s', (_label, rfis, message) => {
+    const err = errorOf(() => runRules(RULESETS.submit, ctx({ rfis })));
+    expect(err.code).toBe('VALIDATION');
+    expect(err.message).toMatch(message);
+  });
+
+  it('names an anonymous rule that returns something other than an array', () => {
+    expect(() => runRules([() => undefined], ctx())).toThrow(
+      'Rule (anonymous) must return an array of violations',
+    );
+  });
+});
+
 describe('purity', () => {
   it('never mutates the context', () => {
     const c = ctx({

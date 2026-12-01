@@ -9,9 +9,11 @@
     ".": "./src/index.js"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "5.1.2",
     "fast-check": "4.11.0",
     "vitest": "5.1.2"
   },

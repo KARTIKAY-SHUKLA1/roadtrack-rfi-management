@@ -302,6 +302,17 @@ describe('layer ordering (properties)', () => {
   });
 });
 
+describe('error messages for values JSON cannot print', () => {
+  it('still names the offending value (e.g. a BigInt sequence)', () => {
+    const problems = problemsOf(() =>
+      assertValidLayerOrder([{ id: 1, code: 'GSB', sequence: 3n }]),
+    );
+    expect(problems).toEqual([
+      'Layer at position 0 has a missing or invalid sequence 3: use a whole number',
+    ]);
+  });
+});
+
 describe('domain entry point', () => {
   it('re-exports layer functions', () => {
     expect(domain.assertValidLayerOrder).toBe(assertValidLayerOrder);

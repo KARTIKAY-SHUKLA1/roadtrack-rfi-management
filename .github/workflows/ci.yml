@@ -27,7 +27,23 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
-      - run: npm test
+      # Unit tests of shared and api run once, with coverage: the gate fails
+      # the build below 100% statements/lines/functions or 95% branches
+      # (domain code only; see apps/api and packages/shared vitest.config.js).
+      - name: Unit tests with domain coverage gate (shared, api)
+        run: npm run test:coverage
+      - name: Web unit tests
+        run: npm test --workspace @roadtrack/web
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: domain-coverage
+          path: |
+            apps/api/coverage/
+            packages/shared/coverage/
+          if-no-files-found: warn
+          retention-days: 14
       - run: npm run build
 
   integration:
