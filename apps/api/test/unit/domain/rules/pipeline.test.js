@@ -5,6 +5,7 @@ import {
   RULESETS,
   lowerLayerCertified,
   noOverlapOnLayer,
+  notAtRisk,
   rangeInsidePackage,
   runRules,
 } from '../../../../src/domain/rules/index.js';
@@ -24,13 +25,18 @@ function errorOf(fn) {
 }
 
 describe('RULESETS', () => {
-  it('submission checks range, lower layer and overlap, in that order', () => {
-    expect(RULESETS.submit).toEqual([rangeInsidePackage, lowerLayerCertified, noOverlapOnLayer]);
+  it('submission checks range, lower layer, own-layer risk and overlap, in that order', () => {
+    expect(RULESETS.submit).toEqual([
+      rangeInsidePackage,
+      lowerLayerCertified,
+      notAtRisk,
+      noOverlapOnLayer,
+    ]);
   });
 
-  it('approval and partial approval re-check range and lower layer (§9)', () => {
-    expect(RULESETS.approve).toEqual([rangeInsidePackage, lowerLayerCertified]);
-    expect(RULESETS.partialApprove).toEqual([rangeInsidePackage, lowerLayerCertified]);
+  it('approval and partial approval re-check range, lower layer and own-layer risk (§7, §9)', () => {
+    expect(RULESETS.approve).toEqual([rangeInsidePackage, lowerLayerCertified, notAtRisk]);
+    expect(RULESETS.partialApprove).toEqual([rangeInsidePackage, lowerLayerCertified, notAtRisk]);
   });
 
   it('cannot be modified', () => {
@@ -69,6 +75,35 @@ describe('panel scenario (§3 steps 1-2)', () => {
     expect(runRules(RULESETS.approve, afterRevocation)[0].message).toBe(
       'GSB not approved on 10+100 to 10+300',
     );
+  });
+});
+
+describe('open risk flags block operations on their metres (§7, BR-32, BR-52)', () => {
+  // WMM RFI on [10000, 10500); GSB below is certified; an open flag sits on
+  // the WMM range itself (e.g. after a GSB revocation further down).
+  const flagged = ctx({
+    range: r(10000, 10500),
+    segments: GSB_PANEL,
+    flags: [flag('F1', L.WMM, 10100, 10300, 5)],
+  });
+
+  it.each(['approve', 'partialApprove', 'submit'])('%s is refused with AT_RISK', (op) => {
+    expect(runRules(RULESETS[op], flagged)).toEqual([
+      {
+        code: 'AT_RISK',
+        message: 'WMM is at risk on 10+100 to 10+300',
+        details: { layer: 'WMM', atRisk: [r(10100, 10300)] },
+      },
+    ]);
+  });
+
+  it('a partial approval of only the clean part passes (BR-32)', () => {
+    expect(runRules(RULESETS.partialApprove, { ...flagged, range: r(10300, 10500) })).toEqual([]);
+  });
+
+  it('once the flag is resolved, approval passes again', () => {
+    const resolved = { ...flagged, flags: [flag('F1', L.WMM, 10100, 10300, 5, 50)], asOf: 50 };
+    expect(runRules(RULESETS.approve, resolved)).toEqual([]);
   });
 });
 
@@ -200,6 +235,7 @@ const scenarioArb = fc.record({
   gsb: fc.array(rangeArb, { maxLength: 5 }),
   gsbFlags: fc.array(fc.record({ range: rangeArb, resolved: fc.boolean() }), { maxLength: 4 }),
   wmm: fc.array(rangeArb, { maxLength: 3 }),
+  wmmFlags: fc.array(fc.record({ range: rangeArb, resolved: fc.boolean() }), { maxLength: 3 }),
   others: fc.array(
     fc.record({ range: rangeArb, status: statusArb, layerId: fc.constantFrom(L.GSB, L.WMM) }),
     {
@@ -217,9 +253,14 @@ function toContext(s) {
       ...s.gsb.map((range, i) => seg(`G${i}`, L.GSB, range.start, range.end, 0)),
       ...s.wmm.map((range, i) => seg(`W${i}`, L.WMM, range.start, range.end, 0)),
     ],
-    flags: s.gsbFlags.map((f, i) =>
-      flag(`F${i}`, L.GSB, f.range.start, f.range.end, 0, f.resolved ? 50 : null),
-    ),
+    flags: [
+      ...s.gsbFlags.map((f, i) =>
+        flag(`F${i}`, L.GSB, f.range.start, f.range.end, 0, f.resolved ? 50 : null),
+      ),
+      ...s.wmmFlags.map((f, i) =>
+        flag(`FW${i}`, L.WMM, f.range.start, f.range.end, 0, f.resolved ? 50 : null),
+      ),
+    ],
     rfis: s.others.map((o, i) => rfi(`R${i}`, o.layerId, o.status, o.range.start, o.range.end)),
   });
 }
@@ -278,6 +319,7 @@ describe('rule properties', () => {
         expect(runRules(RULESETS.submit, c)).toEqual([
           ...rangeInsidePackage(c),
           ...lowerLayerCertified(c),
+          ...notAtRisk(c),
           ...noOverlapOnLayer(c),
         ]);
       }),
@@ -308,6 +350,7 @@ describe('domain entry point', () => {
     expect(domain.RULESETS).toBe(RULESETS);
     expect(domain.rangeInsidePackage).toBe(rangeInsidePackage);
     expect(domain.lowerLayerCertified).toBe(lowerLayerCertified);
+    expect(domain.notAtRisk).toBe(notAtRisk);
     expect(domain.noOverlapOnLayer).toBe(noOverlapOnLayer);
   });
 

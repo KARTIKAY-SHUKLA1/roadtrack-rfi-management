@@ -15,5 +15,6 @@ export {
   RULESETS,
   rangeInsidePackage,
   lowerLayerCertified,
+  notAtRisk,
   noOverlapOnLayer,
 } from './rules/index.js';
