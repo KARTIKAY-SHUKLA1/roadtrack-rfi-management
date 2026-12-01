@@ -1,5 +1,5 @@
-// Public surface of the pure domain. Later M1 steps add revisions, cascade
-// and strip painting here.
+// Public surface of the pure domain. Later M1 steps add the cascade and
+// strip painting here.
 
 export { DomainError, violation } from './errors.js';
 export { assertValidLayerOrder, orderLayers, lowerLayerOf, layersAbove } from './layers.js';
@@ -18,3 +18,10 @@ export {
   notAtRisk,
   noOverlapOnLayer,
 } from './rules/index.js';
+export {
+  formatRfiNumber,
+  nextRevisionNumbers,
+  validatePartialApproval,
+  splitLeftovers,
+  planRevisionChildren,
+} from './revisions.js';
