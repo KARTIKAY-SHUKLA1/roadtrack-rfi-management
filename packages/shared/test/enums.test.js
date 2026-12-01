@@ -106,6 +106,20 @@ describe('enum values match docs/ARCHITECTURE.md exactly', () => {
       expect(ERROR_CODES[code]).toBe(code);
     }
   });
+
+  it('ERROR_CODES include the authentication and request-security codes (M3, DEC-15)', () => {
+    for (const code of [
+      'UNAUTHENTICATED',
+      'INVALID_CREDENTIALS',
+      'RATE_LIMITED',
+      'ORIGIN_NOT_ALLOWED',
+      'CSRF_TOKEN_INVALID',
+      'UNSUPPORTED_MEDIA_TYPE',
+      'CONFLICT',
+    ]) {
+      expect(ERROR_CODES[code]).toBe(code);
+    }
+  });
 });
 
 describe('enum structure', () => {

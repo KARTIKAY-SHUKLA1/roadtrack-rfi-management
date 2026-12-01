@@ -189,11 +189,12 @@ describe('mapDbError', () => {
     ['RT001 lock not held', rawError('RT001', 'package lock not held'), 500, 'INTERNAL'],
     ['RT009 at COMMIT', commitError, 500, 'INTERNAL'],
     ['23514 check', rawError('23514', 'violates check constraint "rfi_range_ck"'), 500, 'INTERNAL'],
+    // Since M3 (DEC-15) any other unique violation is a 409 conflict, not a 500.
     [
       '23505 other unique',
       rawError('23505', 'unique constraint "company_name_key"'),
-      500,
-      'INTERNAL',
+      409,
+      'CONFLICT',
     ],
     ['raw pg RT003', pgError('RT003', 'overlap'), 409, 'OVERLAP'],
   ];
@@ -218,6 +219,16 @@ describe('mapDbError', () => {
     const mapped = mapDbError(exclusion('rfi_open_no_overlap'));
     expect(mapped.sqlstate).toBe('23P01');
     expect(mapped.constraint).toBe('rfi_open_no_overlap');
+  });
+
+  it('names the field of a known unique key, and only of a known one (DEC-15)', () => {
+    const email = mapDbError(rawError('23505', 'unique constraint "app_user_email_key"'));
+    expect(email).toMatchObject({ status: 409, code: 'CONFLICT', details: { field: 'email' } });
+    expect(email.message).toBe('This email is already in use.');
+    const unknown = mapDbError(rawError('23505', 'unique constraint "something_key"'));
+    expect(unknown).toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(unknown.details).toBeUndefined();
+    expect(unknown.message).toBe('This conflicts with an existing record.');
   });
 
   it('explains lock timeouts as a retryable busy state', () => {

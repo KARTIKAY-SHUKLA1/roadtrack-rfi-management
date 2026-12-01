@@ -5,6 +5,17 @@ import express from 'express';
 import { createApp } from '../../src/app.js';
 import { errorHandler } from '../../src/middleware/errorHandler.js';
 import { AppError } from '../../src/lib/errors.js';
+import { createAuthConfig } from '../../src/auth/config.js';
+
+// No database in unit tests: requests here never carry a session cookie, so
+// the session middleware never queries Prisma.
+const ORIGIN = 'http://localhost:8080';
+const auth = createAuthConfig({
+  jwtSecret: 'unit-test-secret-0123456789abcdefghijklmnop',
+  production: false,
+  allowedOrigins: [ORIGIN],
+});
+const build = (deps) => createApp({ prisma: null, auth, ...deps });
 
 const logger = pino({ level: 'silent' });
 const healthyDb = { ping: async () => {} };
@@ -16,7 +27,7 @@ const brokenDb = {
 
 describe('GET /api/v1/health', () => {
   it('returns 200 {status:"ok", db:"ok"} when the database answers', async () => {
-    const res = await request(createApp({ db: healthyDb, logger, version: '9.9.9' })).get(
+    const res = await request(build({ db: healthyDb, logger, version: '9.9.9' })).get(
       '/api/v1/health',
     );
     expect(res.status).toBe(200);
@@ -25,14 +36,14 @@ describe('GET /api/v1/health', () => {
   });
 
   it('returns 503 {status:"degraded", db:"error"} when the database is down', async () => {
-    const res = await request(createApp({ db: brokenDb, logger })).get('/api/v1/health');
+    const res = await request(build({ db: brokenDb, logger })).get('/api/v1/health');
     expect(res.status).toBe(503);
     expect(res.body).toMatchObject({ status: 'degraded', db: 'error' });
   });
 });
 
 describe('cross-cutting middleware', () => {
-  const app = createApp({ db: healthyDb, logger });
+  const app = build({ db: healthyDb, logger });
 
   it('generates a request id and echoes it in X-Request-Id', async () => {
     const res = await request(app).get('/api/v1/health');
@@ -58,7 +69,7 @@ describe('cross-cutting middleware', () => {
 });
 
 describe('error envelope', () => {
-  const app = createApp({ db: healthyDb, logger });
+  const app = build({ db: healthyDb, logger });
 
   it('returns 404 NOT_FOUND for unknown routes', async () => {
     const res = await request(app).get('/api/v1/nope');
@@ -71,6 +82,7 @@ describe('error envelope', () => {
   it('returns 400 INVALID_JSON for a malformed JSON body', async () => {
     const res = await request(app)
       .post('/api/v1/anything')
+      .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{"broken":');
     expect(res.status).toBe(400);
@@ -80,6 +92,7 @@ describe('error envelope', () => {
   it('returns 413 PAYLOAD_TOO_LARGE above the 100 kb body limit', async () => {
     const res = await request(app)
       .post('/api/v1/anything')
+      .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ blob: 'x'.repeat(200 * 1024) }));
     expect(res.status).toBe(413);

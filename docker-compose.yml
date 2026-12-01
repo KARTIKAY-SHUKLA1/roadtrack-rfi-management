@@ -57,6 +57,12 @@ services:
       PORT: 4000
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://roadtrack_app:${APP_DB_PASSWORD:-roadtrack_app_dev_only}@db:5432/roadtrack
+      # Session signing key. The default is development-only: the API refuses
+      # to start with it when NODE_ENV=production (config/env.js).
+      JWT_SECRET: ${JWT_SECRET:-roadtrack-dev-only-jwt-secret-not-for-production}
+      # Origins allowed to send writes (Origin/Referer check). Change it when
+      # WEB_PORT changes; production requires explicit https origins.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:5173}
     depends_on:
       db:
         condition: service_healthy

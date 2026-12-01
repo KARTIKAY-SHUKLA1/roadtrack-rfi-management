@@ -98,9 +98,10 @@ export const STRIP_STATUS = Object.freeze({
 
 /**
  * Machine-readable error codes returned in { error: { code } }.
- * Sources: ARCHITECTURE §16, the approved M1 blueprint (domain codes) and
- * codes already used by the API and the shared package. Codes for 401 and
- * 415 responses are not named yet and are added with authentication (M3).
+ * Sources: ARCHITECTURE §16, the approved M1 blueprint (domain codes),
+ * codes already used by the API and the shared package, and the M3
+ * authentication and request-security codes (DEC-15). The HTTP status of
+ * each code is defined in the API (apps/api/src/lib/httpStatus.js).
  */
 export const ERROR_CODES = Object.freeze({
   // request handling (already used by the API)
@@ -110,6 +111,14 @@ export const ERROR_CODES = Object.freeze({
   NOT_FOUND: 'NOT_FOUND',
   INTERNAL: 'INTERNAL',
   BUSY_RETRY: 'BUSY_RETRY',
+  CONFLICT: 'CONFLICT',
+  // authentication and request security (M3)
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  RATE_LIMITED: 'RATE_LIMITED',
+  ORIGIN_NOT_ALLOWED: 'ORIGIN_NOT_ALLOWED',
+  CSRF_TOKEN_INVALID: 'CSRF_TOKEN_INVALID',
+  UNSUPPORTED_MEDIA_TYPE: 'UNSUPPORTED_MEDIA_TYPE',
   // shared value types
   INVALID_CHAINAGE: 'INVALID_CHAINAGE',
   INVALID_RANGE: 'INVALID_RANGE',

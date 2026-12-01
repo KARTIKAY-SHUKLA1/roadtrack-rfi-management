@@ -19,6 +19,7 @@
 import { z } from 'zod';
 import { ERROR_CODES, RFI_ACTIONS, RFI_STATUS, ROLES, rangeSchema } from '@roadtrack/shared';
 import { DomainError } from './errors.js';
+import { isAssignedTo, isContractorOf } from './access.js';
 
 const SCOPE = Object.freeze({
   /** the actor's company is the package's contractor company */
@@ -131,9 +132,11 @@ function checkAction(action) {
 
 // ---------- eligibility (shared by assertTransition and allowedActions) ----------
 
+// The role has already been checked to be the rule's role, so the access.js
+// predicates (which also check the role) reduce to the scope test.
 function inScope(scope, actor, pkg) {
-  if (scope === SCOPE.CONTRACTOR_COMPANY) return actor.companyId === pkg.contractorCompanyId;
-  return actor.packageIds.includes(pkg.id);
+  if (scope === SCOPE.CONTRACTOR_COMPANY) return isContractorOf(actor, pkg);
+  return isAssignedTo(actor, pkg);
 }
 
 function article(word) {

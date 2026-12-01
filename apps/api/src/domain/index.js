@@ -39,3 +39,4 @@ export {
   checkInvariants,
 } from './invariants.js';
 export { STRIP_PRIORITY, paintRanges, paintStrip } from './paint.js';
+export { isContractorOf, isAssignedTo, canViewPackage } from './access.js';

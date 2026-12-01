@@ -141,6 +141,16 @@ const UNIQUE_RULES = {
   },
 };
 
+/** Unique keys whose field may be named in a 409 CONFLICT response. */
+const UNIQUE_FIELDS = {
+  app_user_email_key: 'email',
+  company_name_key: 'name',
+  project_code_key: 'code',
+  package_code_key: 'code',
+  layer_code_key: 'code',
+  layer_sequence_key: 'sequence',
+};
+
 function classify(state, constraint, prismaCode) {
   if (state === '55P03' || state === '40001' || state === '40P01' || prismaCode === 'P2028') {
     return { status: 503, code: ERROR_CODES.BUSY_RETRY, message: BUSY_MESSAGE };
@@ -164,6 +174,21 @@ function classify(state, constraint, prismaCode) {
   if (state === '23505' && UNIQUE_RULES[constraint] !== undefined) {
     return UNIQUE_RULES[constraint];
   }
+  if (state === '23505') {
+    // Any other unique key (e-mail, codes, names): a conflict with an
+    // existing record, not a server fault (DEC-15). The field is named only
+    // for keys whose meaning is clear to a client.
+    const field = UNIQUE_FIELDS[constraint];
+    return {
+      status: 409,
+      code: ERROR_CODES.CONFLICT,
+      message:
+        field === undefined
+          ? 'This conflicts with an existing record.'
+          : `This ${field} is already in use.`,
+      details: field === undefined ? undefined : { field },
+    };
+  }
   // RT001 and RT004–RT013 signal a programming error (the application should
   // have refused the command first); so does any other database failure.
   return { status: 500, code: ERROR_CODES.INTERNAL, message: INTERNAL_MESSAGE };
@@ -184,8 +209,8 @@ export function mapDbError(err) {
   const prismaCode = err?.code === 'P2028' ? 'P2028' : undefined;
   if (state === undefined && prismaCode === undefined) return err;
   const constraint = constraintOf(err);
-  const { status, code, message } = classify(state, constraint, prismaCode);
-  const mapped = new AppError(status, code, message);
+  const { status, code, message, details } = classify(state, constraint, prismaCode);
+  const mapped = new AppError(status, code, message, details);
   mapped.cause = err;
   mapped.sqlstate = state;
   mapped.constraint = constraint;
