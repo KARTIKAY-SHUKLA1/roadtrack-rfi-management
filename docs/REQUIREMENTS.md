@@ -11,7 +11,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 - **Planned (Mx):** designed and scheduled for milestone Mx.
 - **Stretch:** an optional item from the brief.
 
-*Last reviewed: M4 (2026-12-02).*
+*Last reviewed: M5 (2026-12-02).*
 
 ---
 
@@ -53,7 +53,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 | ID | Requirement (brief) | Design | Implementation | Tests | Status |
 |---|---|---|---|---|---|
 | U1 | **Contractor** raises an RFI for a package, layer and chainage range (e.g. 12+000 to 12+500), **corrects rejected work and resubmits** | §7, §8 | domain: `stateMachine.js` (create, edit, submit, revise), `revisions.js`; database: `rfi`, DB3, DB11, DB16 | `stateMachine.test.js`, `revisions.test.js`, `constraints.rfi/revisions` | Partial: domain, database and API done (M4: create, edit, submit, revise); UI in M8 |
-| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Partial: API done for schedule, inspect, approve, reject (M4); part approval M5; UI M8 |
+| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Done for the API (M4–M5: schedule, inspect, approve, reject, partial approval); UI M8 |
 | U3 | **Project manager** loads the monthly plan and watches the dashboard | §10 "Planned vs actual" | tables `plan`, `plan_entry` (M2) | `constraints.reference` (plans) | Planned: API M7, UI M9 |
 | U4 | **Admin** sets up **packages (each 20 km, 0+000 to 20+000), the layer order and users** | §5 (package bounds CHECK, layer freeze), §16 `/admin/*` | database ready (M2): bounds enforced, layer order frozen once RFIs exist; `runConfigCommand`; password hashing and 409 `CONFLICT` for duplicates (M3) | `constraints.reference`, `env`/auth tests | Planned (M8), [DEC-30](DECISIONS.md#dec-30--admin-setup-endpoints-users-packages-layer-order): admin API and screens. Seed data covers the demo until then |
 | U5 | **Status flow** Draft → Submitted → Scheduled → Inspected → Approved / Rejected / Partly approved; a rejected RFI is resubmitted as **a revision of the same number** (`PKG-1/GSB/0042/R1`) | §7, §8 | `TRANSITIONS`, `formatRfiNumber`, `nextRevisionNumbers`; DB16, DB14 `rfi_number_key` | `stateMachine.test.js` (every status × action × role), `revisions.test.js`, `test/integration/rfi/*` | Done for the API (M4); UI M8 |
@@ -66,8 +66,8 @@ Every requirement of the brief, traced to design, code, tests and status.
 | R2a | **Layer rule along the chainage**: accepted only if the layer below is approved over the whole range | §9, BR-30 (certified, C2) | `rules/lowerLayerCertified.js`; DB19 (I-Foundation at commit) | `lowerLayerCertified.test.js`, `crosscheck.*`, `test/integration/rfi/*` | Done (API M4) |
 | R2b | The error **names the missing stretches**, e.g. *"GSB not approved on 10+500 to 10+700"* | §9, DEC-04 | `lowerLayerCertified.js`, `formatStretches` | `lowerLayerCertified.test.js`, `pipeline.test.js` (panel text), `test/integration/rfi/*`, CI Compose smoke | Done (API M4) |
 | R2c | **Two open or approved RFIs for the same layer may not overlap** | §9, BR-31, DB1/DB5/DB6 | `rules/noOverlapOnLayer.js`; exclusion `rfi_open_no_overlap`; triggers DB5, DB6 | `noOverlapOnLayer.test.js`, `constraints.rfi/approvals`, `concurrency.test.js`, `test/integration/rfi/*` | Done (API M4) |
-| R3 | **Partial approval**: approve part, reject the rest; the system **splits** the RFI; **the rejected part becomes a new revision** for the contractor | §8, BR-22, BR-32, C6 | `validatePartialApproval`, `splitLeftovers`, `planRevisionChildren`; DB3, DB10, DB18 | `revisions.test.js` (prefix, suffix, middle), `constraints.revisions` | Partial: domain and database done; API M5; UI M8 |
-| R4a | **Progress from approvals**: km done per package and layer = total length of approved stretches, **counting overlaps once** | §10, BR-40, C3 | `coverage.js` (`kmDone`, union before measuring); SQL `rt_certified` | `coverage.test.js` (property tests), `crosscheck.*` | Partial: domain and SQL done; API M7; dashboard M9 |
+| R3 | **Partial approval**: approve part, reject the rest; the system **splits** the RFI; **the rejected part becomes a new revision** for the contractor | §8, BR-22, BR-32, C6 | `validatePartialApproval`, `splitLeftovers`, `planRevisionChildren`; DB3, DB10, DB18 | `revisions.test.js` (prefix, suffix, middle), `constraints.revisions`, `rfi/partial-approval.test.js` | Done for the API (M5: `POST /rfis/:id/partial-approve`); UI M8 |
+| R4a | **Progress from approvals**: km done per package and layer = total length of approved stretches, **counting overlaps once** | §10, BR-40, C3 | `coverage.js` (`kmDone`, union before measuring); SQL `rt_certified` | `coverage.test.js` (property tests), `crosscheck.*`, `rfi/partial-approval.test.js` | Partial: `GET /packages/:id/progress` done (M5, approved / at-risk / certified km per layer, as of any time); dashboard M9 |
 | R4b | **Strip view**: chainage across, layers down, coloured by status (approved, under inspection, rejected, not started) | §10, BR-43, C5, DEC-09 | `paint.js` (`paintStrip`) | `paint.test.js` | Partial: painting done (M1); API M7; SVG M9 |
 | R4c | **Clicking a stretch lists its RFIs** | §10 | – | – | Planned: API M7, UI M9 |
 | R5 | **Planned vs actual**: PM uploads a **monthly plan of km per layer**; dashboard shows **planned and actual cumulative km per layer over time** and **how many days each layer is behind** | §10, BR-42 | `plan`, `plan_entry` tables (one active plan, DB14) | `constraints.reference` | Planned: API M7, charts M9 |
@@ -83,7 +83,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 |---|---|---|
 | P1 | GSB approved on 10+000–10+500 and 10+700–11+000 | Done as sample data (seed, M2) |
 | P2 | WMM RFI 10+000–11+000 **refused, naming 10+500 to 10+700** | Done: API integration test and CI Compose smoke (M4) |
-| P3 | WMM 10+000–10+500, approve only 10+000–10+300 → **WMM km done = 0.3** | Domain test done (M1); end-to-end API test M5 |
+| P3 | WMM 10+000–10+500, approve only 10+000–10+300 → **WMM km done = 0.3** | Done: API integration test via `/packages/:id/progress` (M5) |
 | P4 | **Approve one RFI from two browsers at the same moment** | Done for the API (M4 concurrency test); browser behaviour M8 |
 
 ### Stretch goals (optional)

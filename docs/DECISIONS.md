@@ -342,3 +342,10 @@ Decisions taken while implementing the architecture, and the questions still ope
   - **API input.** `scheduledFor` is an ISO 8601 date-time. Chainage is `km+mmm` text (`from`, `to`). Bodies are strict, so clients can never set status, version or actors.
   - **Seed.** The seed now drives its sample RFIs through this same service (§19).
 - **Milestone.** M4.
+
+## DEC-32 — Partial approval and the progress endpoint (M5)
+- **Decision — IMPLEMENTED (M5).** Partial approval is `POST /rfis/:id/partial-approve` with `{ expectedVersion, from, to, reason }` (chainage text). It follows the DEC-31 check order. The approved part must be a proper sub-range (400 otherwise) and passes the `partialApprove` rule set (lower layer certified, not at risk).
+  - **One transaction.** The RFI becomes PARTLY_APPROVED (its `decision_reason` is the reason), with one approval segment for exactly the approved part. One or two leftover DRAFT revisions are created in chainage order and numbered from the tree maximum. Flags of the RFI that covered only leftover metres are superseded (BR-55).
+  - **Audit.** One `partApprove` row on the RFI, and one `create` row per leftover. The reason is "carried" in the leftover's audit row, not in its `decision_reason`, which belongs to a decision the leftover has not had yet.
+  - **Progress brought forward from M7.** `GET /packages/:id/progress?asOf=` returns approved, at-risk and certified km per layer (km done = certified), from `coverage.js` in one snapshot read. It was needed to show panel step 3 (WMM km done = 0.300) end to end. M7 adds the strip view, plans and stuck stretches.
+- **Milestone.** M5.
