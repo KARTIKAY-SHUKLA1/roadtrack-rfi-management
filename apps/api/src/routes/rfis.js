@@ -6,6 +6,8 @@
 //   PATCH  /:id              edit a DRAFT's range / description   (contractor)
 //   POST   /:id/submit|schedule|inspect|approve|reject            (§7 roles)
 //   POST   /:id/revise       new DRAFT revision of a REJECTED RFI (contractor)
+//   POST   /:id/revoke       Variant B: revoke a range after a failed lab test
+//   GET    /:id/revocation-impact?from&to  what revoke would do (no writes)
 //   POST   /:id/partial-approve  approve one proper part; leftovers become
 //                            DRAFT revisions (engineer; M5)
 // Every command body carries expectedVersion (409 STALE_RFI when outdated).
@@ -24,6 +26,7 @@ import { parseInput } from '../lib/validate.js';
 import { requireAuth } from '../middleware/auth.js';
 import { createRfi, editRfi, partApproveRfi, performAction, reviseRfi } from '../rfi/service.js';
 import { getRfiDetail, listRfis } from '../rfi/views.js';
+import { previewRevocation, revokeRfi } from '../rfi/revocation.js';
 
 const id = z.coerce.number().int().min(1).max(2_147_483_647);
 const version = z.number({ error: 'expectedVersion is required' }).int().min(0);
@@ -140,6 +143,32 @@ export function rfisRouter({ prisma, auth, clock }) {
       .status(201)
       .location(`${req.baseUrl}/${created}`)
       .json({ rfi: await detail(req, created) });
+  });
+
+  const previewQuery = z.object({ from: z.string(), to: z.string() }).strict();
+
+  router.get('/:id/revocation-impact', async (req, res) => {
+    const target = rfiId(req);
+    const { from, to } = parseInput(previewQuery, req.query);
+    const impact = await previewRevocation(prisma, req.session.actor, {
+      rfiId: target,
+      from,
+      to,
+      now: clock(),
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json({ impact });
+  });
+
+  router.post('/:id/revoke', async (req, res) => {
+    const target = rfiId(req);
+    const { expectedVersion, ...payload } = parseInput(versionOnly, req.body);
+    const result = await revokeRfi(prisma, ctx(req), { rfiId: target, expectedVersion, payload });
+    res.json({
+      rfi: await detail(req, target),
+      reworkId: result.reworkId,
+      flagsRaised: result.flagIds.length,
+    });
   });
 
   router.post('/:id/partial-approve', async (req, res) => {
