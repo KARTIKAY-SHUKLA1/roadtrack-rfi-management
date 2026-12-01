@@ -1,71 +1,40 @@
 # RoadTrack
 
-**RFI workflow with layer-wise progress monitoring.** Rodic Full Stack Developer case study, Assignment 4, **Variant B (Revoked approval)**.
+**RFI workflow with layer-wise progress monitoring** for road construction. Rodic Full Stack Developer case study, Assignment 4, **Variant B: Revoked approval**.
 
-Contractors raise Requests for Inspection (RFIs) for one road layer on a chainage range. Engineers inspect and approve, reject, partly approve, or later revoke them. Progress is derived **only** from approved RFIs, the order of layers (Embankment → Subgrade → GSB → WMM → DBM → BC) is enforced on the server along the chainage, and a revoked approval puts every upper-layer RFI on that stretch **at risk** while keeping the full history.
-
-> **Status: Milestone M0 (project foundation) is complete.** The monorepo, API and web skeletons, Docker Compose stack and CI are in place and verified in CI. Domain features arrive milestone by milestone (see [Roadmap](#roadmap)).
+> **Status: M0 (foundation) and M1 (pure domain logic) are complete.** The business rules run as tested domain functions, but there is no database schema, authentication, RFI API or user interface yet. Those arrive in M2–M9 (see [Roadmap](#roadmap)).
 
 ---
 
-## Quick start (one command)
+## What problem it solves
 
-Requirements: Docker with Docker Compose v2.
+A road is built in layers, and each layer may only be laid where the layer below has been inspected and approved. On site, a contractor raises a **Request for Inspection (RFI)** for one layer over a stretch of road, an engineer inspects it, and the decision is recorded. In practice, progress reports are typed up separately and never match the approvals.
 
-```bash
-docker compose up --build
-```
+RoadTrack makes **approved RFIs the only source of progress**:
+- It enforces the layer order **on the server**, along the chainage. A WMM RFI is refused wherever GSB is not approved underneath, and the error names the exact missing stretches, e.g. *"GSB not approved on 10+500 to 10+700"*.
+- Progress (km done) is **calculated from approvals**, never typed in, with overlapping work counted once.
+- A strip view shows every layer of a package, metre by metre, coloured by status.
 
-Then open **http://localhost:8080**.
+### The six layers (bottom to top)
+**Embankment → Subgrade → GSB → WMM → DBM → BC.** The order is configuration data and is never hard-coded in the logic.
 
-| Check | URL |
-|---|---|
-| Web app | http://localhost:8080 |
-| API health (through nginx) | http://localhost:8080/api/v1/health → `{"status":"ok","db":"ok",...}` |
+### The RFI workflow
+`DRAFT → SUBMITTED → SCHEDULED → INSPECTED → APPROVED / REJECTED / PARTLY_APPROVED`
+- Contractors create, edit and submit RFIs for their own company's packages. Engineers assigned to the package schedule, inspect and decide.
+- A **partial approval** approves one contiguous part of the range; each leftover piece becomes a new revision (`PKG-1/GSB/0042/R1`).
+- A rejected RFI is corrected through a new revision.
 
-Stop with `Ctrl+C`, or `docker compose down`. To reset the database completely (this re-runs the first-time init script), run `docker compose down -v`.
-
-The Compose file has **development-only** defaults so the single command works without any setup. To change ports or passwords, copy `.env.example` to `.env` and edit it. `.env` files are never committed.
-
----
-
-## Local development (without Docker)
-
-Requirements: Node.js **22.13 or newer** (see `.nvmrc`), npm 10+, and a PostgreSQL 17 instance for the API.
-
-```bash
-npm ci                                   # install all workspaces
-
-# API (http://localhost:4000), needs DATABASE_URL (see .env.example)
-DATABASE_URL=postgresql://user:pass@localhost:5432/roadtrack npm run dev -w @roadtrack/api
-
-# Web (http://localhost:5173), proxies /api to the API
-npm run dev -w @roadtrack/web
-```
-
-## Tests and quality checks
-
-```bash
-npm run lint             # ESLint
-npm run format:check     # Prettier
-npm test                 # unit tests in every workspace
-npm run build            # production build of the web app
-npm run check            # all of the above
-```
-
-**Integration tests** run against a real PostgreSQL database and only when one is configured explicitly:
-
-```bash
-TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/roadtrack_test npm run test:integration
-```
-
-Without `TEST_DATABASE_URL` they are skipped locally. In CI they always run against PostgreSQL 17 and the build fails if they cannot.
+### Variant B: revoked approval
+A lab test can fail **after** approval. The engineer then **revokes** that part of the approval:
+- The revocation is recorded as a new fact; the original approval is never edited or deleted.
+- A **rework** draft is created for exactly the revoked stretch.
+- **Every live RFI on every layer above** that stretch is flagged **at risk**, and certified progress drops to match.
+- Flags are cleared bottom-up, by an engineer with a note, once the layer directly below is certified again.
+- History is preserved: progress can be recalculated for any past moment.
 
 ---
 
 ## Architecture
-
-The full design, including business rules, data model, concurrency model and the Variant B cascade, is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ```
 Browser ──► nginx :8080 ──┬─ /        → React SPA (static)
@@ -73,55 +42,134 @@ Browser ──► nginx :8080 ──┬─ /        → React SPA (static)
 ```
 
 - **Single origin.** nginx serves the SPA and proxies the API, so the browser never needs CORS.
-- **Pure domain core.** Chainage interval maths, the RFI state machine and the layer rules are plain functions with no database, tested in isolation.
-- **The database enforces invariants too.** GiST exclusion constraints, triggers and append-only audit tables back up the application checks.
-- **Progress is never stored.** It is always derived from approval and revocation facts, so it cannot drift from the approvals.
+- **Pure domain core.** Chainage, interval maths, the RFI state machine, layer rules, progress, the Variant B cascade and strip painting are plain functions with no database, clock or HTTP, tested in isolation.
+- **Progress is never stored.** It is derived from approval, revocation and risk-flag facts, so it cannot drift from the approvals.
+- **The database will enforce invariants too** (designed and validated, built in M2): GiST exclusion constraints, triggers, append-only audit tables.
+
+Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (design, data model, business rules, worked example). Decisions made during implementation: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+### Technology
+
+| Area | Choice |
+|---|---|
+| Runtime | Node.js 22 (minimum 22.13) |
+| API | Express 5, Zod 4, pino, helmet |
+| Web | React 19, Vite 8, Tailwind CSS 4 |
+| Database | PostgreSQL 17 (Prisma 7 from M2) |
+| Tests | Vitest 5, fast-check (property tests), Supertest, Testing Library, `@vitest/coverage-v8` |
+| Delivery | Docker Compose, GitHub Actions |
 
 ### Repository layout
 
 ```
-apps/api           Express API (Node 22)
-apps/web           React + Vite + Tailwind SPA, served by nginx in Docker
-packages/shared    Code shared by API and web (constants; chainage and schemas later)
+apps/api           Express API: health endpoint (M0) and pure domain logic in src/domain (M1)
+apps/web           React + Vite + Tailwind SPA shell, served by nginx in Docker
+packages/shared    Shared by API and web: chainage, interval maths, enums, Zod schemas
 docker/            Database first-run init script
-docs/              Architecture and design decisions
-.github/workflows  CI: lint, tests, PostgreSQL integration tests, Compose smoke test
+docs/              ARCHITECTURE.md, DECISIONS.md
+.github/workflows  CI: lint, format, unit tests + coverage gate, build, integration, Compose smoke test
 ```
 
-### Technology choices
+The domain modules and their responsibilities are listed in [ARCHITECTURE.md §4 "Code map"](docs/ARCHITECTURE.md#code-map-of-the-domain-m1).
 
-| Area | Choice | Why |
-|---|---|---|
-| Database | PostgreSQL 17 | Range types, exclusion constraints, multiranges, advisory locks and triggers fit the chainage and audit rules directly |
-| ORM | Prisma 7 (from M2) | Versioned migrations and safe queries; raw SQL where Prisma stops |
-| API | Node.js 22 + Express 5 + Zod | Small, well-understood, one validation language for client and server |
-| Web | React 19 + Vite 8 + Tailwind 4 | Fast development loop and a consistent UI |
-| Tests | Vitest + Supertest + Testing Library | One fast test runner for every workspace |
-| Delivery | Docker Compose + GitHub Actions | One-command start; the same stack is verified in CI |
+---
+
+## Getting started
+
+### Prerequisites
+- **Docker** with Docker Compose v2, to run the whole stack.
+- **Node.js 22.13+** and npm, for local development and tests (`.nvmrc` pins major version 22).
+
+### Configuration
+All settings are documented in [`.env.example`](.env.example). To override the defaults, copy it to `.env`; `.env` files are never committed. Variables:
+- Docker Compose: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `WEB_PORT`, `NODE_ENV`, `LOG_LEVEL`
+- Running the API locally: `PORT`, `DATABASE_URL`
+- Integration tests: `TEST_DATABASE_URL`
+- Web dev server: `VITE_API_PROXY_TARGET`
+
+The Compose file has **development-only** defaults, so the stack starts without a `.env`. Never use them in production.
+
+### Run the stack (one command)
+
+```bash
+docker compose up --build
+```
+
+Then open **http://localhost:8080**. The API health check (through nginx) is http://localhost:8080/api/v1/health and returns `{"status":"ok","db":"ok",…}`. Stop with `Ctrl+C` or `docker compose down`; reset the database completely with `docker compose down -v`.
+
+> Today the app shows the shell with a live API and database status badge. RFI screens arrive in M8–M9.
+
+### Local development (without Docker)
+
+```bash
+npm ci                                                        # install all workspaces
+DATABASE_URL=postgresql://… npm run dev -w @roadtrack/api     # API on :4000 (needs PostgreSQL)
+npm run dev -w @roadtrack/web                                 # web on :5173, proxies /api to the API
+```
+
+---
+
+## Tests, coverage and builds
+
+| Command | What it runs |
+|---|---|
+| `npm run check` | ESLint + Prettier check + all unit tests + web build: **run before every push** |
+| `npm test` | unit tests of every workspace (shared, api, web), no coverage |
+| `npm run test:coverage` | unit tests of shared and api **with the domain coverage gate**; fails below the thresholds |
+| `npm run test:integration` | API integration tests against PostgreSQL; skipped unless `TEST_DATABASE_URL` is set (CI always sets it) |
+| `npm run build` | production build of the web app |
+| `npm run lint` / `npm run format:check` / `npm run format` | ESLint / Prettier check / Prettier write |
+
+**Domain coverage gate** (`apps/api/src/domain/`, `packages/shared/src/`; no exclusions):
+
+| Metric | Required | API domain | Shared |
+|---|---:|---:|---:|
+| Statements | 100% | 100% | 100% |
+| Lines | 100% | 100% | 100% |
+| Functions | 100% | 100% | 100% |
+| Branches | 95% | 99.62% | 100% |
+
+*(measured at commit `b9ece28`)*
+
+The two uncovered API branches are unreachable defensive fallbacks, explained in [DECISIONS.md, DEC-08](docs/DECISIONS.md#dec-08--coverage-gate-thresholds-and-scope).
+
+The domain tests include **property-based tests** checked against independent per-metre models, and the architecture's **worked Variant B example**, run step by step through the real planners with every invariant checked after each step.
+
+**CI** (GitHub Actions) runs three jobs on every push to `main`:
+1. lint, format, unit tests with the coverage gate, web tests, and build; coverage reports are uploaded as the `domain-coverage` artifact
+2. API integration tests on PostgreSQL 17
+3. a Docker Compose smoke test
+
+Check the run under **Actions** on GitHub.
 
 ---
 
 ## Engineering workflow
 
-- **`main` is the primary development branch.** Work is committed in small, meaningful steps and pushed directly to `main` once the relevant tests pass locally.
-- **Short-lived feature branches** are used only when genuinely needed (for example, a risky change that should be verified by CI before it reaches `main`). They are merged back into `main` and then removed.
-- **History is never rewritten** on `main`: no force-pushes.
-- **Commits** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`, `build:`, `ci:`).
-- **Authorship:** every commit is authored and committed by the project owner. Author and committer identity are checked before each push, and commit messages carry no AI co-author attribution.
-- **CI** (GitHub Actions) runs on every push to `main`: lint, format check, unit tests, build, PostgreSQL integration tests and the Docker Compose smoke test.
+- Work directly on **`main`**: fetch first, and make sure local `main` matches `origin/main` and the working tree is clean.
+- Make small, focused [Conventional Commits](https://www.conventionalcommits.org/) (`feat(api): …`, `fix: …`, `test: …`, `docs: …`, `ci: …`), with tests in the same commit as the code.
+- Run `npm run check` (and `npm run test:coverage` for domain changes) before pushing.
+- Push normally (`git push origin main`) and **never force-push**. Confirm CI is green.
+- Never commit `.env` files, secrets, the assignment PDF, coverage reports or build output.
+
+Full details: [ARCHITECTURE.md §20](docs/ARCHITECTURE.md#20-engineering-workflow).
+
+---
 
 ## Roadmap
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M0 | Monorepo, API and web skeletons, Docker Compose, CI, architecture docs | done |
-| M1 | Domain core: chainage maths, state machine, layer rules, partial split, cascade, progress | planned |
-| M2 | Database schema, migrations, constraints, seed data | planned |
+| M0 | Monorepo, API and web skeletons, Docker Compose, CI, architecture | **done** |
+| M1 | Pure domain: chainage and intervals, state machine, rule pipeline, coverage and progress, revisions and partial split, Variant B cascade and invariants, strip painting, coverage gate, documentation | **done** |
+| M2 | Database schema, SQL constraints and triggers, transaction helpers, migrations, seed data | next |
 | M3 | Authentication, CSRF protection, role-based access | planned |
-| M4–M5 | RFI workflow API, revisions, partial approval | planned |
-| M6 | Variant B: revocation, at-risk cascade, historical progress | planned |
+| M4–M5 | RFI workflow API, revisions, audit; partial approval | planned |
+| M6 | Variant B API: revocation, impact preview, flag resolution, as-of history | planned |
 | M7 | Progress, strip view, planned vs actual, stuck stretches | planned |
 | M8–M9 | Web application features and dashboards | planned |
 | M10 | Hardening, final documentation, demo material | planned |
 
-Assumptions and deliberate interpretations of the brief are listed in [docs/ARCHITECTURE.md §22](docs/ARCHITECTURE.md#22-assumptions-and-deliberate-deviations-from-the-pdf).
+Open questions carried forward are listed in [DECISIONS.md, "Open items by milestone"](docs/DECISIONS.md#open-items-by-milestone).
+
+Assumptions and deliberate interpretations of the brief: [ARCHITECTURE.md §22](docs/ARCHITECTURE.md#22-assumptions-and-deliberate-deviations-from-the-pdf).

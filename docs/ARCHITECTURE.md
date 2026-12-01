@@ -4,11 +4,23 @@
 
 | | |
 |---|---|
-| Status | Approved blueprint v3.1 (2026-12-01) |
+| Status | Approved blueprint v3.1, updated after milestone M1 (2026-12-01) |
 | Scope | Web application: React SPA + Express API + PostgreSQL |
 | Source of truth for requirements | Rodic case-study PDF (not stored in this repository) |
+| Decisions made during implementation | [`DECISIONS.md`](DECISIONS.md) |
 
 This document records **what** the system does, **why** it is built this way, and the **rules** it enforces. Sections 21 (business rules) and 22 (assumptions) are the definitive lists.
+
+### Implementation status
+
+| Part | State |
+|---|---|
+| M0 foundation: monorepo, API and web skeletons, Docker Compose, CI | **implemented** |
+| M1 pure domain (§6–§12): chainage, intervals, enums and schemas (`packages/shared`); layers, state machine, rule pipeline, coverage, revisions, Variant B cascade, invariants and strip painting (`apps/api/src/domain`) | **implemented and tested**, coverage-gated in CI |
+| Database schema and SQL rules (§5, §13, §14) | **designed and validated** (§23), built in M2 |
+| Authentication, API, services, frontend features (§15, §16, §18) | **designed**, built in M3–M9 |
+
+Where a section describes planned behaviour, it says so. §24 lists every milestone with its status.
 
 ---
 
@@ -39,24 +51,24 @@ Today progress reports are typed up separately and never match the approvals. Ro
 
 ## 3. Requirements map
 
-| Requirement (PDF) | Where it is handled |
-|---|---|
-| Server-side state machine with role checks | §7, `domain/stateMachine` |
-| Layer rule with the missing stretches named in the error | §9, `domain/rules` |
-| No overlapping open or approved RFIs on a layer | §9, constraint DB1 + transactional check |
-| Partial approval splits the RFI | §8 |
-| Revisions `/R1`, `/R2`, … | §8 |
-| Progress only from approvals, overlaps counted once | §10 |
-| Strip view (chainage × layers, coloured, clickable) | §10 |
-| Planned vs actual, days behind | §10 |
-| Stuck stretches (30 days / 48 hours) | §10, BR-41 |
-| Two engineers at once: exactly one succeeds | §13 |
-| Audit trail (who, what, old, new, when) | §14 |
-| Tests for chainage logic and state machine | §17 |
-| **Variant B**: revoke, flag upper layers, drop progress | §11, §12 |
-| One-command start with sample data | §19 |
+| Requirement (PDF) | Where it is handled | State |
+|---|---|---|
+| Server-side state machine with role checks | §7, `domain/stateMachine.js` | domain done (M1); API in M4 |
+| Layer rule with the missing stretches named in the error | §9, `domain/rules/lowerLayerCertified.js` | domain done (M1) |
+| No overlapping open or approved RFIs on a layer | §9, `domain/rules/noOverlapOnLayer.js` + constraint DB1 | domain done (M1); database in M2 |
+| Partial approval splits the RFI | §8, `domain/revisions.js` | domain done (M1); API in M5 |
+| Revisions `/R1`, `/R2`, … | §8, `domain/revisions.js` | domain done (M1) |
+| Progress only from approvals, overlaps counted once | §10, `domain/coverage.js` | domain done (M1) |
+| Strip view (chainage × layers, coloured, clickable) | §10, `domain/paint.js` | painting done (M1); API and UI in M7/M9 |
+| Planned vs actual, days behind | §10 | M7 |
+| Stuck stretches (30 days / 48 hours) | §10, BR-41 | M7 |
+| Two engineers at once: exactly one succeeds | §13 | M2/M4 |
+| Audit trail (who, what, old, new, when) | §14 | M2/M4 |
+| Tests for chainage logic and state machine | §17 | done (M1) |
+| **Variant B**: revoke, flag upper layers, drop progress | §11, §12, `domain/cascade.js`, `domain/invariants.js` | domain done (M1); API in M6 |
+| One-command start with sample data | §19 | start done (M0); sample data in M2 |
 
-**Panel acceptance scenario** (automated as an end-to-end API test):
+**Panel acceptance scenario** (to be automated as an end-to-end API test in M4/M5; steps 1–3 already pass as domain tests):
 1. GSB is approved on `10+000–10+500` and `10+700–11+000`.
 2. A WMM RFI for `10+000–11+000` is refused with *"GSB not approved on 10+500 to 10+700"*.
 3. A WMM RFI for `10+000–10+500`, approved only on `10+000–10+300`, gives WMM km done = **0.300**.
@@ -75,8 +87,8 @@ API layers:
   routes → middleware [requestId · helmet · origin check · CSRF · auth (JWT cookie) · Zod]
          → controllers (HTTP only)
          → services (runPackageCommand / runSnapshotRead, audit)
-         → domain (PURE functions: chainage · stateMachine · rules · partialSplit · cascade
-                   · progress · paint · invariants)
+         → domain (PURE functions: layers · stateMachine · rules · coverage · revisions
+                   · cascade · invariants · paint)
          → repositories (Prisma 7.10.1, prisma-client-js + @prisma/adapter-pg)
                                              ▼
             PostgreSQL 17 (btree_gist · exclusion constraints · multirange triggers
@@ -86,11 +98,33 @@ API layers:
 ### Repository layout (npm workspaces)
 
 ```
-apps/api         Express API, Prisma, domain logic
-apps/web         React + Vite + Tailwind SPA
-packages/shared  Shared by both: chainage parse/format, Zod schemas, enums, constants
-docs/            This document
+apps/api         Express API (M0 skeleton), pure domain logic (M1); Prisma from M2
+apps/web         React + Vite + Tailwind SPA (M0 shell)
+packages/shared  Shared by both: chainage, interval maths, enums, Zod schemas, constants
+docs/            This document and DECISIONS.md
 ```
+
+### Code map of the domain (M1)
+
+Every function is pure: inputs in, frozen results out, no database, clock or HTTP. The caller supplies all facts and the as-of time.
+
+| Module | Responsibility | Main exports |
+|---|---|---|
+| `packages/shared/src/chainage.js` | `km+mmm` ↔ integer metres (§6) | `parseChainage`, `formatChainage`, `formatRange`, `PACKAGE_LENGTH_M`, `MAX_CHAINAGE_M` |
+| `packages/shared/src/intervals.js` | half-open interval maths (§6) | `makeRange`, `isRange`, `rangeLength`, `normalize`, `union`, `intersect`, `subtract`, `totalLength`, `overlaps`, `contains` |
+| `packages/shared/src/enums.js` | domain vocabulary | `ROLES`, `RFI_STATUS`, `OPEN_RFI_STATUSES`, `LIVE_RFI_STATUSES`, `RFI_ACTIONS`, `RFI_ORIGIN`, `FLAG_RESOLUTION`, `REVOCATION_SOURCE`, `STRIP_STATUS`, `ERROR_CODES` |
+| `packages/shared/src/schemas.js` | Zod input schemas | `chainageString`, `rangeSchema`, `chainageRangeInput`, `roleSchema`, `rfiStatusSchema` |
+| `apps/api/src/domain/types.js` | JSDoc shapes mirroring the planned tables | (types only) |
+| `apps/api/src/domain/errors.js` | `DomainError` (thrown) and `violation()` (returned) | `DomainError`, `violation` |
+| `apps/api/src/domain/layers.js` | configurable layer order | `assertValidLayerOrder`, `orderLayers`, `lowerLayerOf`, `layersAbove` |
+| `apps/api/src/domain/stateMachine.js` | §7 transitions, role and scope, action payloads | `TRANSITIONS`, `assertTransition`, `allowedActions`, `validateActionPayload` |
+| `apps/api/src/domain/rules/` | §9 rule pipeline | `runRules`, `RULESETS`, `rangeInsidePackage`, `lowerLayerCertified`, `notAtRisk`, `noOverlapOnLayer` |
+| `apps/api/src/domain/coverage.js` | §10 approved, risk and certified coverage, as of T | `effectiveApproved`, `openRisk`, `certified`, `progress`, `kmDone` |
+| `apps/api/src/domain/revisions.js` | §8 numbering and partial-approval split | `formatRfiNumber`, `nextRevisionNumbers`, `validatePartialApproval`, `splitLeftovers`, `planRevisionChildren` |
+| `apps/api/src/domain/cascade.js` | §11 revocation plan, cascade, flag guards | `revocationImpact`, `supersededFlags`, `checkClearFlag`, `checkResolveByRevoke`, `flagRevocationRanges` |
+| `apps/api/src/domain/invariants.js` | §11 invariants as checkable breaches | `checkFoundation`, `checkStack`, `checkRevocations`, `checkRevisionTree`, `checkInvariants` |
+| `apps/api/src/domain/paint.js` | §10 strip-view colours | `STRIP_PRIORITY`, `paintRanges`, `paintStrip` |
+| `apps/api/src/domain/index.js` | the public surface of the domain | re-exports all of the above |
 
 ### Why this shape
 - **Pure domain core.** The hard rules (interval maths, the state machine, layer rules, the cascade) are plain functions with no database or HTTP. They are tested in milliseconds and read like the specification.
@@ -113,6 +147,8 @@ docs/            This document
 ---
 
 ## 5. Data model
+
+> **Status: designed and validated (§23); built in M2.** No schema exists in the repository yet. The M1 domain shapes in `apps/api/src/domain/types.js` mirror these tables (camelCase fields, timestamps as epoch milliseconds), so M2 maps rows onto them directly.
 
 **Conventions:**
 - Chainage is stored in **integer metres**. Ranges are **half-open** `[start, end)`.
@@ -160,7 +196,7 @@ docs/            This document
 | DB11 | `UNIQUE (parent_rfi_id) WHERE origin = 'REJECTION_REVISION'` | one revision per rejection |
 | DB12 | `UNIQUE (origin_revocation_id) WHERE origin = 'REVOCATION_REWORK'` | one rework draft per revocation |
 | DB13 | CHECK constraints | `(parent_rfi_id IS NULL) = (origin = 'NEW')`; `(origin = 'REVOCATION_REWORK') = (origin_revocation_id IS NOT NULL)`; roots satisfy `root_rfi_id = id` |
-| DB14 | `UNIQUE (package_id, layer_id, serial, revision)`, `UNIQUE (rfi_id, revocation_id)` on risk_flag, partial unique active plan | identity and uniqueness |
+| DB14 | `UNIQUE (package_id, layer_id, serial, revision)`, `UNIQUE (rfi_id, revocation_id)` on risk_flag, partial unique active plan | identity and uniqueness. **OPEN for M2:** the risk-flag key conflicts with flags made of several pieces; see [DECISIONS.md, DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags) |
 | DB15 | grants | the application role has only INSERT/SELECT on audit_log, approval_segment and revocation |
 
 **Why some rules exist in both the application and the database:** the application check runs first and returns a precise message (*"GSB not approved on 10+500 to 10+700"*). The database check guarantees the invariant even if application code has a bug. Both are tested.
@@ -175,22 +211,37 @@ docs/            This document
 
 ## 6. Chainage representation and interval algorithms
 
-- `12+300` ↔ `12300`. Integers avoid floating-point drift.
-- Half-open ranges: `[10000,10500)` and `[10500,10700)` **touch but do not overlap**. Length = `end − start`.
-- Parse/format lives in `packages/shared`: `/^(\d{1,3})\+(\d{3})$/`.
+> **Status: implemented (M1.1, M1.2)** in `packages/shared/src/chainage.js` and `intervals.js`.
 
-Pure functions, each O(n log n):
+### Chainage text ↔ integer metres
+- `12+300` ↔ `12300`. All chainage is stored and computed in **whole metres**; integers avoid floating-point drift. Kilometres appear only when progress is reported (§10).
+- `parseChainage(text)` trims surrounding whitespace, then requires **`/^(0|[1-9]\d{0,2})\+(\d{3})$/`** (decision D5):
+  - kilometres: `0`, or 1–3 digits without a leading zero
+  - metres: exactly three digits
+  - nothing else: no signs, decimals, inner spaces, other separators or non-ASCII digits
+- Accepted: `0+000`, `10+500`, `20+000`, `999+999`, ` 12+300 `. Refused: `10+50`, `010+500`, `00+500`, `10.5+000`, `-1+000`, `10 +500`, `１０+５００`.
+- `formatChainage(metres)` accepts whole metres from 0 to `MAX_CHAINAGE_M` (999 999, i.e. `999+999`) and always writes three metre digits.
+- Invalid input raises `ChainageError` with code `INVALID_CHAINAGE`.
+- **Package bounds are a business rule, not a parsing rule:** `parseChainage('20+001')` returns 20001, and `rangeInsidePackage` (§9) refuses it for a 20 km package. Every package covers `0+000`–`20+000` (`PACKAGE_LENGTH_M` = 20 000, BR-02).
 
-| Function | Purpose |
+### Half-open ranges
+- A range is `{ start, end }` in metres covering `[start, end)`: the start metre is included, the end metre is not. Length = `end − start`.
+- `[10000,10500)` and `[10500,10700)` **touch but do not overlap**.
+- `makeRange(start, end)` requires whole metres with `0 ≤ start < end ≤ 999 999` (minimum length 1 m) and returns a frozen range; otherwise it raises `IntervalError` with code `INVALID_RANGE`.
+
+### Interval operations
+Every list operation first **normalizes** its inputs, so callers can pass unsorted, overlapping or touching ranges. Results are always normalized: sorted, with no overlapping or touching neighbours, so each metre appears once. All functions are pure, never mutate their inputs and return frozen results.
+
+| Function | Result |
 |---|---|
-| `normalize(list)` | sort and merge overlapping or touching intervals |
-| `union(a, b)` | `normalize(a ∪ b)` |
-| `subtract(a, b)` | gaps; produces the "missing stretches" error |
-| `intersect(a, b)` | overlaps; drives the at-risk cascade |
-| `totalLength(list)` | sum of the normalized set, so overlaps count once |
-| `paint(intervalsByStatus, priority)` | sweep line for the strip view |
+| `normalize(list)` | sorted list with overlapping **and touching** ranges merged |
+| `union(a, b)` | every metre in `a` or `b`, once |
+| `intersect(a, b)` | every metre in both; drives the at-risk cascade |
+| `subtract(a, b)` | every metre of `a` not in `b`; produces "missing stretches". Because `b` is normalized first, overlapping or duplicate pieces of `b` never remove a metre twice. |
+| `totalLength(list)` | metres covered, overlaps counted once |
+| `overlaps(x, y)` / `contains(outer, inner)` | single-range tests; touching ranges do not overlap, a range contains itself |
 
-Layer rule: `missing = subtract([requested], certified(lowerLayer))`.
+Layer rule: `missing = subtract([requested], certified(lowerLayer))` (§9). Strip painting (§10) lives in the API domain (`paint.js`), not in `shared`.
 
 ---
 
@@ -209,16 +260,40 @@ Layer rule: `missing = subtract([requested], certified(lowerLayer))`.
 | REJECTED | revise | *(new revision in DRAFT)* | Contractor | at most one per rejection |
 | APPROVED / PARTLY_APPROVED | revoke *(Variant B)* | REVOKED or PARTLY_APPROVED | Engineer on package | reason + lab test reference; range ⊆ effective approved range |
 
-The table above is the single source of truth (`domain/stateMachine`):
-- `assertTransition(rfi, action, user)` throws a typed error with the reason.
-- `allowedActions(rfi, user)` is returned with every RFI, so the UI never decides rules.
-- Illegal moves return **409 INVALID_TRANSITION**; the wrong role returns **403**.
+> **Status: implemented (M1.5)** in `apps/api/src/domain/stateMachine.js`; exposed through action endpoints in M4.
+
+The table above is the single source of truth (`TRANSITIONS`). Action names are those of `RFI_ACTIONS`: `create`, `edit`, `submit`, `schedule`, `inspect`, `approve`, `reject`, `partApprove`, `revise`, `revoke`.
+
+- `assertTransition(rfi, action, actor, pkg, outcome?)` returns the resulting status or throws a `DomainError`. Pass `rfi = null` for `create`. `revoke` has two possible results, so the caller passes `outcome = { fullyRevoked }`, computed by the cascade (§11).
+- `allowedActions(rfi, actor, pkg)` lists what the actor may do now. Both functions evaluate the same table through the same function, so they always agree.
+- **Check order:** input shape → known action → **role** → **scope** → **status**.
+  - Scope comes before status, so someone outside the company or package learns nothing about an RFI's status (out of scope becomes 404, BR-61).
+  - Contractors act on packages whose `contractorCompanyId` is their company.
+  - Engineers act on packages in their `packageIds`.
+  - Project managers and admins have no RFI actions.
+- **Errors:** `FORBIDDEN_ROLE`, `FORBIDDEN_SCOPE`, `INVALID_TRANSITION`, or `VALIDATION` for malformed input (unknown action or status, missing actor or package, an RFI of another package).
+- `validateActionPayload(action, payload)` checks the input each action needs, with strict Zod schemas (unknown fields refused). Field names are the §5 columns in camelCase:
+
+| Action | Required input |
+|---|---|
+| `schedule` | `scheduledFor`: whole epoch milliseconds ≥ 0 |
+| `inspect` | `inspectionNotes`: non-blank text |
+| `reject` | `reason`: non-blank text |
+| `partApprove` | `approvedRange` (a range) + `reason` |
+| `revoke` | `range` (the revoked range) + `reason` + `labTestRef` |
+| `create`, `edit`, `submit`, `approve`, `revise` | no action input (RFI content for create/edit is validated by the M4 request schemas and §9 rules) |
+
+A wrong `reason` alone gives `REASON_REQUIRED`, a wrong `labTestRef` alone gives `LAB_REF_REQUIRED`, and anything else gives `VALIDATION`, with every field listed in `details.issues`.
+
+**Not checked by the state machine** (data-dependent guards): the layer, overlap and risk rules (§9), "proper sub-range" (§8), "range ⊆ effective approved range" (§11), and "at most one revision per rejection" (DB11 + the M4 service).
 
 Action endpoints (`POST /rfis/:id/approve`) are used instead of `PATCH {status}`. Each action has its own payload, role and guards, and a generic status patch invites the client to set any status it likes.
 
 ---
 
 ## 8. Revisions and partial approval
+
+> **Status: implemented (M1.8)** in `apps/api/src/domain/revisions.js`; persisted from M4/M5.
 
 ### Revision tree
 - `parent_rfi_id` points to the **immediate predecessor** a revision was created from.
@@ -252,14 +327,40 @@ R0 [10000,10500)  PARTLY_APPROVED (approved [10200,10300))
 
 Panel example: `[10000,10500)`, approve `[10000,10300)` → leftover R1 `[10300,10500)`, and WMM km = 0.300.
 
+### Implemented functions
+| Function | Behaviour |
+|---|---|
+| `formatRfiNumber({ packageCode, layerCode, serial, revision })` | `PKG-1/GSB/0042` for revision 0, `PKG-1/GSB/0042/R2` for revisions; the serial is padded to at least 4 digits and never truncated |
+| `nextRevisionNumbers(maxRevisionInTree, count)` | `[max + 1, …, max + count]`: numbering continues from the highest revision in the **whole tree**, never "parent + 1" |
+| `validatePartialApproval(rfiRange, approvedRange)` | `INVALID_RANGE` for a malformed range; `VALIDATION` when the approved part is outside the RFI or is the whole range |
+| `splitLeftovers(rfiRange, approvedRange)` | 1 leftover for a prefix or suffix approval, 2 for a middle one, in chainage order |
+| `planRevisionChildren({ parent, origin, maxRevisionInTree, … })` | describes the new DRAFT rows (no id yet): `PARTIAL_LEFTOVER` (one per leftover), `REJECTION_REVISION` (one, with the parent's range), `REVOCATION_REWORK` (one, exactly the revoked range, carrying `originRevocationId`) |
+
+Whether the approved part is at risk is checked by `notAtRisk` (§9); "at most one revision per rejection" needs the existing children and is enforced by DB11 and the M4 service.
+
 ---
 
 ## 9. Layer and overlap rules
 
-Validation is a **rule pipeline**: an ordered list of pure functions `(context) → violations[]`. All violations are returned together. Adding a rule, such as a curing time or a minimum length, means adding one function.
+> **Status: implemented (M1.7)** in `apps/api/src/domain/rules/`.
 
-- **Layer rule:** the lower layer must be **certified** over the whole range. This is checked on submit **and again** on approve and partial approve, because the lower layer can be revoked in between. The bottom layer has no prerequisite.
-- **Overlap rule:** on one layer, open RFIs may not overlap each other or the effective approved coverage. Drafts reserve nothing. Revoked metres become free for rework.
+Validation is a **rule pipeline**: an ordered list of pure functions `(context) → violations[]`. `runRules(rules, ctx)` runs **every** rule and returns all violations together, in rule order. Adding a rule, such as a curing time or a minimum length, means adding one function to a list; `runRules` never changes.
+
+**Context:** `{ pkg, layers, layerId, range, rfiId?, asOf, segments, revocations, flags, rfis }`, holding all facts of one package. `runRules` validates its structure once and **throws** `VALIDATION` for a malformed context, because that's a programming error. A malformed requested `range` is a user error and is **reported** as a violation instead.
+
+| Rule | Checks | Violation |
+|---|---|---|
+| `rangeInsidePackage` | the range is valid and inside `[pkg.startM, pkg.endM)` | `INVALID_RANGE`, or `RANGE_OUTSIDE_PACKAGE` naming the stretches outside |
+| `lowerLayerCertified` | the layer directly below is **certified** over the whole range (bottom layer: no prerequisite) | `LAYER_NOT_CERTIFIED` with `{ layer, layerId, missing, atRisk }`; message e.g. *"GSB not approved on 10+500 to 10+700"*, plus *"GSB approval at risk on …"* when approved-but-flagged metres exist (sentences joined by ". ") |
+| `notAtRisk` | no open risk flag of the RFI's **own** layer covers the range (§7 approve guard, BR-32, BR-52) | `AT_RISK` with `{ layer, atRisk }`, e.g. *"WMM is at risk on 10+100 to 10+300"* |
+| `noOverlapOnLayer` | no overlap with the layer's effective approved coverage (at-risk metres included, revoked metres free) or with another open RFI of the layer; touching is allowed and the RFI is never compared with itself | one `OVERLAP` for approved work, then one per conflicting open RFI (chainage order, then id) |
+
+**Rule sets (`RULESETS`):**
+- `submit` = range → lower layer → not at risk → overlap
+- `approve` = range → lower layer → not at risk (range = the RFI's range)
+- `partialApprove` = range → lower layer → not at risk (range = the part being approved)
+
+The lower layer and own-layer risk are re-checked at approval because a revocation can happen after submission. Stretches in messages are formatted with `formatRange` and listed in chainage order.
 
 ---
 
@@ -267,7 +368,9 @@ Validation is a **rule pipeline**: an ordered list of pure functions `(context) 
 
 ### Certified progress (no double subtraction)
 
-For package P, layer L and time T:
+> **Status: implemented (M1.6)** in `apps/api/src/domain/coverage.js`. Planned vs actual and stuck stretches below are **M7**.
+
+For package P, layer L and time T (epoch milliseconds):
 
 ```
 Approved_L(T)  = normalize( ⋃ (segment − its revocations with revoked_at ≤ T) )   over segments with approved_at ≤ T
@@ -278,13 +381,46 @@ kmDone_L(T)    = totalLength(Certified_L(T)) / 1000
 
 Overlapping flags are combined as a **union before subtracting**, and length is measured **once at the end**. The formula `approved_km − Σ revoked_km − Σ flagged_km` is forbidden. With three flags `[10100,10300)`, `[10300,10400)` and `[10100,10300)`, the union is 300 m, not 500 m (verified with `range_agg` in PostgreSQL 17).
 
-The dashboard shows **approved**, **at-risk** and **certified** km side by side. Certified is the headline figure.
+The dashboard shows **approved**, **at-risk** and **certified** km side by side. Certified is the headline figure. **At-risk** means approved metres that are currently flagged (`Approved ∩ Risk`), so `approved = certified + at-risk`.
+
+**As-of rules** (exactly as implemented): a fact counts when its timestamp is **≤ T**, so an approval, revocation or flag at exactly T counts at T. A flag is open while `resolvedAt` is absent or later than T, so a flag **resolved exactly at T is closed at T**. A revocation subtracts only from the segment it references (`segmentId`), never from another segment, which is why a re-approval counts in full (§11).
+
+**Implemented functions** (all take `{ layerId, asOf, … }` plus the required fact lists, which must be passed explicitly and may be `[]`):
+
+| Function | Result |
+|---|---|
+| `effectiveApproved({ layerId, asOf, segments, revocations })` | `Approved_L(T)` as normalized ranges |
+| `openRisk({ layerId, asOf, flags })` | `Risk_L(T)` as normalized ranges |
+| `certified(input)` | `Approved − Risk` |
+| `progress(input)` | approved, at-risk and certified ranges, metres and kilometres |
+| `kmDone(input)` | certified metres / 1000 |
+
+The facts passed in must belong to **one package**; the layer is selected by `layerId`. Malformed facts are refused with `VALIDATION`: a revocation pointing to an unknown segment, on another layer or outside its segment, duplicate ids, timestamps that aren't whole non-negative milliseconds, or a flag resolved before it was raised. All interval maths is in integer metres; kilometres are derived only at the end.
 
 ### Strip view
-- Server-computed coloured segments per layer, drawn as SVG.
-- Priority: **REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED**.
-- Clicking a stretch calls `GET /packages/:id/rfis?layer=&from=&to=`.
-- A date picker replays history using the as-of functions.
+
+> **Status: painting implemented (M1.10)** in `apps/api/src/domain/paint.js`; API in M7, SVG in M9.
+
+`paintStrip({ pkg, layers, asOf, segments, revocations, flags, rfis })` returns one row per layer, bottom layer first. Each row covers exactly `[pkg.startM, pkg.endM)` with chainage-ordered, gap-free, non-overlapping half-open segments. Touching segments always differ in colour. `paintRanges(extent, rangesByStatus)` is the generic priority painter underneath.
+
+**Priority, highest first (`STRIP_PRIORITY`):** **REVOKED > AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED.**
+The specification (BR-43) puts REVOKED and AT_RISK in one tier without ordering them. Placing REVOKED first is an implementation decision of M1.10 ([DEC-09](DECISIONS.md#dec-09--strip-priority-revoked-before-at_risk)).
+
+| Colour | A metre of layer L has it when… |
+|---|---|
+| REVOKED | a revocation (≤ T) removed approval **and nothing currently approves it again** (a re-approval shows APPROVED, BR-51) |
+| AT_RISK | an open risk flag of L covers it (on approved work or on an open RFI) |
+| APPROVED | it is in L's effective approved coverage |
+| UNDER_INSPECTION | an open RFI of L (SUBMITTED, SCHEDULED, INSPECTED) covers it |
+| REJECTED | a REJECTED RFI of L covers it |
+| NOT_STARTED | none of the above; drafts reserve nothing |
+
+A metre takes the first colour in the priority that applies.
+
+**Limitation (OPEN):** REVOKED, AT_RISK and APPROVED come from timestamped facts and are exact for any past T. UNDER_INSPECTION and REJECTED use the **RFI statuses the caller supplies**, because the domain has no status history yet. A fully accurate past-date replay needs status history from the audit log ([DEC-07](DECISIONS.md#dec-07--strip-classification-timing-d6)).
+
+- Clicking a stretch calls `GET /packages/:id/rfis?layer=&from=&to=` (M7).
+- A date picker replays history using the as-of functions (M9).
 
 ### Planned vs actual
 - The project manager uploads monthly incremental planned km per layer for a package. A re-upload creates a new active version.
@@ -302,6 +438,8 @@ The dashboard shows **approved**, **at-risk** and **certified** km side by side.
 
 ## 11. Variant B: revocation and the at-risk cascade
 
+> **Status: domain decisions implemented (M1.9)** in `apps/api/src/domain/cascade.js` and `invariants.js`; persisted and exposed in M6a/M6b. Every step of the worked cascade below is reproduced by `test/unit/domain/cascade.walkthrough.test.js`.
+
 ### Revoking a range
 Revoking range X (one contiguous range within the RFI's effective approved range, with a reason and lab reference) does all of the following in **one locked transaction**:
 
@@ -312,7 +450,23 @@ Revoking range X (one contiguous range within the RFI's effective approved range
 5. Auto-supersedes flags whose range is no longer live.
 6. Writes audit rows for everything.
 
-Drafts get no flags, because they are re-checked at submit. They **are** listed in the impact preview `GET /rfis/:id/revocation-impact`, which returns `flaggedRfis`, `affectedDrafts` (with the reason their submission will be refused) and the km impact, before the engineer confirms.
+Drafts get no flags, because they are re-checked at submit. They **are** listed in the impact preview `GET /rfis/:id/revocation-impact` (M6a), which returns the flagged RFIs, `affectedDrafts` (with the reason their submission will be refused) and the km impact, before the engineer confirms.
+
+**Implemented plan, `revocationImpact(input)`.** The input is the package state `{ layers, asOf, segments, revocations, flags, rfis }` plus `{ rfiId, range, revocationId, maxRevisionInTree, source?, sourceFlagId? }`. It writes nothing and returns a frozen plan that serves both the preview and the revocation:
+
+| Field | Content |
+|---|---|
+| `revocation` | one revocation of the RFI's approval segment (`source` LAB_TEST or FLAG_RESOLUTION) |
+| `rfiStatusAfter`, `fullyRevoked` | REVOKED if nothing approved remains, else PARTLY_APPROVED (feeds the state machine's `{ fullyRevoked }`) |
+| `rework` | the REVOCATION_REWORK draft for exactly X, via `planRevisionChildren` |
+| `flagsToRaise` | one flag **per contiguous piece** of `X ∩ live range`, for every live RFI on every layer above (layer nearest first, then chainage, then RFI id) |
+| `flagsToResolve` | the revoked RFI's own open flags: the source flag → REVOKED; flags left with no live metres → SUPERSEDED |
+| `affectedDrafts` | drafts above that overlap X, with the overlap and *"Submission will be refused until ⟨lower layer⟩ is re-certified on …"* |
+| `kmImpactByLayer` | certified metres before and after, for the revoked layer and every layer above |
+
+**Refusals:** X must be a valid range inside the RFI's approval segment (`INVALID_RANGE` or `VALIDATION`). Metres that are already revoked give `ALREADY_REVOKED`, e.g. *"GSB already revoked on 10+250 to 10+300"*. A flag-resolution revocation must lie inside its open source flag.
+
+**One flag per piece:** an approved RFI whose approval already has a revoked hole inside X yields two flags for the same (RFI, revocation). This conflicts with the planned DB14 key ([DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags), OPEN for M2).
 
 ### Ending a flag
 
@@ -325,6 +479,16 @@ Drafts get no flags, because they are re-checked at submit. They **are** listed 
 - Flags on **open** RFIs cannot be resolved by REVOKE. They end through rejection, partial approval or eligible clearing.
 - Re-approving a lower layer **never** clears upper flags automatically.
 - Because `Certified_{L-1}` excludes layer L−1's own open flags, flags resolve **bottom-up** without any extra code.
+- A flag that is only **partly** live stays open; it is superseded only when none of its metres are live. Rework approved inside such a flag is blocked by `notAtRisk` until an engineer clears it ([DEC-14](DECISIONS.md#dec-14--partly-live-flags-stay-open)).
+
+**Implemented guards:**
+
+| Function | Returns |
+|---|---|
+| `checkClearFlag({ …state, flagId, note })` | violations (empty means allowed): `VALIDATION` if the flag is not open or the note is blank; `CLEAR_GUARD` naming missing and at-risk stretches when the directly lower layer is not certified over the flag's live part, e.g. *"Cannot clear: WMM approval at risk on 10+300 to 10+400"*. All problems are returned together. |
+| `checkResolveByRevoke({ …state, flagId })` | violations: `INVALID_TRANSITION` unless the flagged RFI is APPROVED or PARTLY_APPROVED; `VALIDATION` if the flag is not open or covers no approved metres |
+| `flagRevocationRanges({ …state, flagId })` | the stretches a REVOKE resolution revokes (flag ∩ effective approval); usually one, two if the approval has a hole ([DEC-12](DECISIONS.md#dec-12--multi-piece-revoke-resolution), OPEN for M6a) |
+| `supersededFlags(state)` | ids of open flags whose RFI is no longer live, or that cover no live metre |
 
 ### Revocation is permanent; re-approval is a new fact
 A revoked stretch is approved again only through a new revision, a new inspection and a **new** approval segment. The original approval, its revocation and the new approval all remain. A revocation subtracts only from the segment it references, which is why the new approval counts in full.
@@ -332,6 +496,13 @@ A revoked stretch is approved again only through a new revision, a new inspectio
 ### Invariants (property-tested)
 - **I-Foundation:** for every live RFI X on layer L above the bottom, `liveRange(X) − Certified_{L−1} ⊆ openFlags(X)`.
 - **I-Stack:** `Certified_L ⊆ Certified_{L−1}`. There is never certified WMM over uncertified GSB.
+
+`invariants.js` checks these two plus structural rules that mirror planned database constraints:
+- `NO_DOUBLE_REVOCATION` (DB2)
+- `CHILD_WITHIN_PARENT` and `SIBLINGS_DISJOINT` (DB3, DB10)
+- `REWORK_WITHIN_REVOCATION` (BR-22; see [DEC-13](DECISIONS.md#dec-13--rework-range-semantics))
+
+Each check returns a frozen list of breaches (empty means it holds), and `checkInvariants` runs them all. A property test simulates random histories through the real rules and planners (about 5,000 steps per run) and requires every invariant to hold after every step.
 
 ### Worked cascade (PKG-1, ranges in metres, km certified)
 
@@ -370,6 +541,8 @@ Resolving a flag later never changes earlier answers. The same function powers t
 
 ## 13. Transactions and concurrency
 
+> **Status: designed and validated (§23); built in M2 (helpers) and M4+ (commands).**
+
 Every write to RFI or coverage data goes through **`runPackageCommand(packageId, actor, fn)`**:
 
 ```
@@ -404,6 +577,8 @@ Operations that take the package lock: create/edit draft, submit, schedule, insp
 
 ## 14. Immutable audit history
 
+> **Status: designed; built in M2 (tables and triggers) and M4 (audit writes).**
+
 - Audit rows are written by the application **inside the same transaction** as the change, through one helper. The application knows the actor, role, reason and request ID; a database trigger would see only rows.
 - Immutability is enforced **by the database**: a trigger rejects UPDATE, DELETE and TRUNCATE, and the application role has INSERT/SELECT only.
 - The domain facts (`approval_segment`, `revocation`, RFI revisions) are append-only too, so history is built into the data model, not only into the log.
@@ -411,6 +586,8 @@ Operations that take the package lock: create/edit draft, submit, schedule, insp
 ---
 
 ## 15. Security
+
+> **Status: designed; built in M3.** Already in place since M0: helmet security headers, a 100 kb JSON body limit, request ids, a central error handler that never leaks internal details, and Zod-validated configuration that fails fast.
 
 | Area | Decision |
 |---|---|
@@ -428,6 +605,8 @@ Operations that take the package lock: create/edit draft, submit, schedule, insp
 ---
 
 ## 16. API design (`/api/v1`)
+
+> **Status: only `GET /api/v1/health` exists (M0).** Everything else is designed and built in M3–M7.
 
 ```
 POST /auth/login · POST /auth/logout · GET /auth/me
@@ -448,12 +627,16 @@ Every command body carries `expectedVersion`. Error format: `{ "error": { "code"
 
 | Status | Codes |
 |---|---|
-| 400 | VALIDATION |
-| 401 / 403 / 404 | not authenticated / wrong role / not found or out of scope |
+| 400 | VALIDATION, INVALID_JSON (M0) |
+| 401 / 403 / 404 | not authenticated / wrong role (FORBIDDEN_ROLE) / not found or out of scope (NOT_FOUND, FORBIDDEN_SCOPE) |
 | 409 | INVALID_TRANSITION, STALE_RFI, OVERLAP |
+| 413 | PAYLOAD_TOO_LARGE (M0) |
 | 415 | non-JSON write |
 | 422 | LAYER_NOT_CERTIFIED, AT_RISK, ALREADY_REVOKED, CLEAR_GUARD |
+| 500 | INTERNAL (M0) |
 | 503 | BUSY_RETRY (lock timeout, SQLSTATE 55P03) |
+
+All codes are defined in `ERROR_CODES` (`packages/shared/src/enums.js`). The domain raises some codes that the table above doesn't place yet: `INVALID_CHAINAGE`, `INVALID_RANGE`, `RANGE_OUTSIDE_PACKAGE`, `REASON_REQUIRED` and `LAB_REF_REQUIRED`. Their HTTP status, and the code names for 401 and 415, are decided in M3/M4 ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). Domain errors carry no HTTP status; the mapping lives in the API layer.
 
 Database errors reach the application as Prisma `P2039`, with the SQLSTATE at `e.meta.driverAdapterError.cause.originalCode`:
 - `RT002`, `RT003` and `23P01` map to 409.
@@ -463,6 +646,8 @@ Database errors reach the application as Prisma `P2039`, with the SQLSTATE at `e
 ---
 
 ## 17. Testing strategy
+
+The table is the full plan. Domain-level unit and property tests exist today (see "What exists today" below); integration, concurrency, database, security and frontend suites grow with M2–M9.
 
 | Level | Tooling | Covers |
 |---|---|---|
@@ -476,9 +661,40 @@ Database errors reach the application as Prisma `P2039`, with the SQLSTATE at `e
 
 Integration tests run against PostgreSQL 17 in GitHub Actions. Locally they run only when a database URL is explicitly configured, and are skipped otherwise.
 
+### What exists today (M0 and M1)
+- **Unit tests** for every shared and domain module, **table-driven** where the input space is enumerable (the state machine is tested for every status × action × actor).
+- **Property tests** (fast-check) compare results with independent per-metre models: interval algebra, certified coverage, the layer, overlap and risk rules, strip colours, and partial splits. A Variant B simulation runs random histories of approvals, revocations, clears and rejections through the real rules and planners, checking every invariant after every step.
+- **Worked examples as tests:** the §11 cascade (T1–T14), the §12 as-of table and the panel steps 1–3, all at domain level.
+- **API:** app-level tests (health, errors, headers) and one integration test of `/api/v1/health` against PostgreSQL.
+- **Web:** shell rendering tests.
+
+### Commands
+| Command | Runs |
+|---|---|
+| `npm test` | unit tests of every workspace (shared, api, web); no coverage |
+| `npm run test:coverage` | unit tests of shared and api **with the coverage gate** (fails below the thresholds) |
+| `npm run test:integration` | API integration tests; runs only when `TEST_DATABASE_URL` is set (CI sets it and requires it) |
+| `npm run build` | production build of the web app |
+| `npm run lint` / `npm run format:check` | ESLint / Prettier |
+| `npm run check` | lint + format check + `npm test` + build (the local pre-push check) |
+
+### Coverage gate
+Configured in `apps/api/vitest.config.js` and `packages/shared/vitest.config.js`, measured with `@vitest/coverage-v8`. **Scope:** all of `apps/api/src/domain/` and `packages/shared/src/`, with no exclusions. Code outside `domain/` (HTTP, configuration, database) is covered by the app and integration tests.
+
+| Metric | Required | API domain (b9ece28) | Shared (b9ece28) |
+|---|---:|---:|---:|
+| Statements | 100% | 100% | 100% |
+| Lines | 100% | 100% | 100% |
+| Functions | 100% | 100% | 100% |
+| Branches | 95% | 99.62% (534/536) | 100% |
+
+The two uncovered API branches are the final "equal ids" fallbacks of two order tie-breakers (`cascade.js` and `rules/noOverlapOnLayer.js`). They are unreachable because RFI ids are checked to be unique, and they are kept as defensive code. Coverage is identical between runs: no function depends on random property cases to be covered. CI enforces the gate (§20).
+
 ---
 
 ## 18. Frontend architecture
+
+> **Status: M0 shell only** (header with a live health badge and the layer list); everything below is built in M8–M9.
 
 - **Libraries:** React Router (role-guarded routes), TanStack Query (server state, invalidation, refetch on 409), React Hook Form + Zod from `shared`, Tailwind, Recharts, custom SVG strip view.
 - **Folders:** `features/{auth,rfis,progress,plans,admin,audit}`, each with its own pages, components and API hooks.
@@ -495,11 +711,13 @@ Integration tests run against PostgreSQL 17 in GitHub Actions. Locally they run 
 
 ```
 docker compose up --build
-  db       postgres:17-alpine · named volume · healthcheck (pg_isready)
+  db       postgres:17.12-alpine3.24 · named volume · healthcheck (pg_isready)
   migrate  one-shot: prisma migrate deploy + idempotent seed        (added in M2)
-  api      node:22-alpine · non-root · healthcheck GET /api/v1/health
-  web      multi-stage Vite build → nginx:alpine · serves the SPA · proxies /api → api
+  api      node:22.23.5-alpine3.24 · non-root · healthcheck GET /api/v1/health
+  web      multi-stage Vite build → nginx:1.30.8-alpine3.24 · serves the SPA · proxies /api → api
 ```
+
+Images are pinned by tag **and** digest in `docker-compose.yml` and the Dockerfiles. Configuration variables are documented in `.env.example`; `.env` files are never committed.
 
 - Single origin on `http://localhost:8080`.
 - `docker/postgres/initdb` creates the least-privilege application role and the test database on first initialisation. Reset with `docker compose down -v`.
@@ -512,16 +730,26 @@ docker compose up --build
 
 ## 20. Engineering workflow
 
-The project uses a **main-only** workflow, suited to a single owner delivering in milestones.
+The project uses a **main-only** workflow, suited to a single owner delivering in milestones. Work happens directly on `main`.
 
-- **Branch:** `main` is the primary development branch. Each meaningful, tested step is committed and pushed directly to `main`.
-- **Feature branches:** short-lived and used only when genuinely needed, for example when a risky change should pass CI before it reaches `main`. Such a branch is merged back into `main` (fast-forward where possible) and then removed.
-- **No history rewriting:** `main` is never force-pushed.
-- **Before every commit:** the relevant checks run locally (lint, format check, unit tests, and build where the change affects it). A change is not described as tested unless its tests actually ran.
-- **Before every push:** author **and** committer identity are verified to be the project owner. A repository-local `commit-msg` hook rejects AI co-author trailers. Commit messages carry no AI attribution.
-- **Commits:** Conventional Commits, small and frequent, with tests in the same commit as the code they cover.
-- **CI:** GitHub Actions on every push to `main` (and to any feature branch) runs lint, format check, unit tests, the web build, integration tests on PostgreSQL 17 and a Docker Compose smoke test. A milestone is complete only when CI is green on `main`.
-- Never committed: `.env` files, secrets, the assignment PDF, build output.
+1. **Before starting:** `git fetch origin` and make sure local `main` matches `origin/main` and the working tree is clean.
+2. **While working:** small, focused steps, with tests in the same commit as the code they cover.
+3. **Before committing:** run the relevant checks (`npm run check`, plus `npm run test:coverage` when domain code changes). A change is not described as tested unless its tests actually ran.
+4. **Commit messages:** Conventional Commits (`feat(api): …`, `fix(api): …`, `test: …`, `docs: …`, `ci: …`, `chore: …`). Author and committer are verified to be the project owner. A repository-local `commit-msg` hook rejects AI co-author trailers, and messages carry no AI attribution.
+5. **Push** normally: `git push origin main`. **Never force-push**; history on `main` is never rewritten.
+6. **Verify CI:** on GitHub, open **Actions** and check that the run for the pushed commit is green. A milestone is complete only when CI is green on `main`.
+
+Never committed: `.env` files, secrets, the assignment PDF, coverage reports and build output (`.gitignore`).
+
+### CI (`.github/workflows/ci.yml`)
+
+| Job | What it does |
+|---|---|
+| **Lint, format, unit tests and build** | `npm ci` → lint → format check → **`npm run test:coverage`** (shared and api unit tests with the coverage gate) → web unit tests → upload of the coverage reports as the `domain-coverage` artifact (also on failure, kept 14 days) → web build |
+| **API integration tests (PostgreSQL 17)** | runs `npm run test:integration` against a PostgreSQL 17.12 service; `REQUIRE_INTEGRATION_DB=true` makes a missing database fail instead of skipping |
+| **Docker Compose smoke test** | `docker compose up --build --wait`, then checks health through nginx (`status: ok`, `db: ok`), the SPA and its route fallback, the API error envelope, and the database init script; prints logs on failure and always tears down |
+
+Actions are pinned to commit SHAs, and the workflow has read-only permissions. **Triggers:** pushes to `main`, `develop` and `feature/**`, and pull requests to `main` and `develop`. Only `main` is used today; the other triggers are left over from M0 and do nothing harmful ([DEC-16](DECISIONS.md#dec-16--leftover-ci-triggers)).
 
 *History:* M0 was developed on `feature/m0-foundation` under an earlier `main`/`develop`/pull-request model and then fast-forwarded into `main`. The workflow was simplified to the main-only model above after M0.
 
@@ -530,7 +758,7 @@ The project uses a **main-only** workflow, suited to a single owner delivering i
 ## 21. Business rules (definitive)
 
 ### Chainage
-- **BR-01** Chainage is stored in integer metres and displayed as `km+mmm`. Ranges are half-open `[from, to)`; touching ranges do not overlap; minimum length is 1 m.
+- **BR-01** Chainage is stored in integer metres and displayed as `km+mmm`. Text input must match `km+mmm` exactly as defined in §6 (D5). Ranges are half-open `[from, to)`; touching ranges do not overlap; minimum length is 1 m.
 - **BR-02** Every package covers exactly `0+000`–`20+000`. An RFI range must lie inside its package.
 
 ### State machine
@@ -556,11 +784,11 @@ The project uses a **main-only** workflow, suited to a single owner delivering i
 - **BR-40** Certified = normalize(approved segments − their revocations) − normalize(open flags). Measured once. Lengths are never subtracted directly. Approved, at-risk and certified km are all shown.
 - **BR-41** Stuck stretches are defined as in §10. Rejected RFIs are not evidence that the next layer has started.
 - **BR-42** Plans are monthly incremental km per layer per package, versioned. Days behind is defined as in §10.
-- **BR-43** Strip-view priority is REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED. Clicking a stretch lists the RFIs overlapping it.
+- **BR-43** Strip-view priority is REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED. The implementation orders the shared tier as REVOKED before AT_RISK (DEC-09). Clicking a stretch lists the RFIs overlapping it.
 - **BR-44** Any progress figure can be recomputed as of any past time from append-only facts.
 
 ### Variant B
-- **BR-50** Revoking range X writes revocation facts, sets the RFI to REVOKED or PARTLY_APPROVED, creates a rework draft, and flags every **live** upper-layer RFI on every layer above with `X ∩ live range`. Drafts are not flagged but are listed in the impact preview.
+- **BR-50** Revoking range X writes revocation facts, sets the RFI to REVOKED or PARTLY_APPROVED, creates a rework draft, and flags every **live** upper-layer RFI on every layer above with `X ∩ live range` (one flag per contiguous piece). Drafts are not flagged but are listed in the impact preview.
 - **BR-51** Revocations are permanent. Re-approval requires a new revision, a new inspection and a new approval segment.
 - **BR-52** Flags combine as a union. They block approval and new submissions on their metres and exclude those metres from certified km.
 - **BR-53** CLEARED: allowed only when the directly lower layer is certified over the entire affected range. A note is required, and the action is audited.
@@ -614,17 +842,36 @@ Findings that shaped the design:
 
 ## 24. Milestones
 
-| M | Scope | Exit criteria |
+| M | Scope | Exit criteria | Status |
+|---|---|---|---|
+| M0 | Monorepo, tooling, API/web skeletons, Docker Compose, CI, this document | CI green; `docker compose up --build --wait` gives healthy db, api and web; `GET /api/v1/health` through nginx returns `{status:"ok", db:"ok"}` | **done** (`b51cfd6`) |
+| M1 | Pure domain: chainage, state machine, rule pipeline, partial split, cascade, progress, paint, invariants | unit + property tests green; ~100 % coverage of `domain/` | **done** (see below) |
+| M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI | planned |
+| M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green | planned |
+| M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests | planned |
+| M5 | Partial approval | panel step 3 (0.300 km) | planned |
+| M6a | Revocation, cascade, rework drafts, impact preview | revocation and concurrency tests | planned |
+| M6b | Flag resolution, as-of history | full Variant B walkthrough test | planned |
+| M7 | Progress, strip, stuck, plans, planned vs actual, dev clock | API tests + stress run with invariants | planned |
+| M8 | Frontend shell and RFI flows | full flow works in the browser | planned |
+| M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI | planned |
+| M10 | Hardening, README, recording, slides | submission-ready | planned |
+
+### M1 steps
+
+| Step | Content | Commit |
 |---|---|---|
-| M0 | Monorepo, tooling, API/web skeletons, Docker Compose, CI, this document | CI green; `docker compose up --build --wait` gives healthy db, api and web; `GET /api/v1/health` through nginx returns `{status:"ok", db:"ok"}` |
-| M1 | Pure domain: chainage, state machine, rule pipeline, partial split, cascade, progress, paint, invariants | unit + property tests green; ~100 % coverage of `domain/` |
-| M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI |
-| M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green |
-| M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests |
-| M5 | Partial approval | panel step 3 (0.300 km) |
-| M6a | Revocation, cascade, rework drafts, impact preview | revocation and concurrency tests |
-| M6b | Flag resolution, as-of history | full Variant B walkthrough test |
-| M7 | Progress, strip, stuck, plans, planned vs actual, dev clock | API tests + stress run with invariants |
-| M8 | Frontend shell and RFI flows | full flow works in the browser |
-| M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI |
-| M10 | Hardening, README, recording, slides | submission-ready |
+| M1.1 | Chainage parsing and formatting | `b62c78d` |
+| M1.2 | Interval maths + property tests | `78abcb0` |
+| M1.3 | Domain enums and Zod schemas | `1381444` |
+| M1.4 | Domain types, errors and layer ordering | `9b93395` |
+| M1.5 | RFI state machine with role and scope guards | `73d3d13` |
+| M1.6 | Certified coverage and progress | `f104f8a` |
+| M1.7 | Rule pipeline (layer, overlap) + own-layer risk rule | `0b6969a`, `1493a30` |
+| M1.8 | Revision numbering and partial-approval split | `3b9cdf4` |
+| M1.9 | Revocation cascade, flag guards and invariants | `fa3a2e0` |
+| M1.10 | Strip-view painting | `0c98c33` |
+| M1.11 | Domain coverage gate in CI | `b9ece28` |
+| M1.12 | Documentation and decision record | this document's update |
+
+Open questions carried into later milestones are listed in [`DECISIONS.md`](DECISIONS.md#open-items-by-milestone).
