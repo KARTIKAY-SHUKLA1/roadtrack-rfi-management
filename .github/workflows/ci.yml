@@ -174,6 +174,40 @@ jobs:
           cat /tmp/upd.err
           grep -q 'permission denied for table audit_log' /tmp/upd.err
 
+      - name: Sign-in flow through nginx (CSRF, origin check, session cookie, logout)
+        run: |
+          base=http://localhost:8080/api/v1
+          jar=/tmp/cookies.txt
+          origin='Origin: http://localhost:8080'
+          json='Content-Type: application/json'
+          creds='{"email":"admin@roadtrack.local","password":"roadtrack-dev-only"}'
+
+          token="$(curl -fsS -c "$jar" "$base/auth/csrf" | jq -r .csrfToken)"
+          test -n "$token"
+
+          # Refused writes: foreign origin, no CSRF token, wrong content type.
+          code="$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -H 'Origin: https://evil.example' -H "$json" -H "X-CSRF-Token: $token" -d "$creds" "$base/auth/login")"
+          test "$code" = "403"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -H "$origin" -H "$json" -d "$creds" "$base/auth/login")"
+          test "$code" = "403"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -H "$origin" -H 'Content-Type: text/plain' -H "X-CSRF-Token: $token" -d "$creds" "$base/auth/login")"
+          test "$code" = "415"
+
+          # Unauthenticated, then a real sign-in with the seeded admin.
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/auth/me")" = "401"
+          login="$(curl -fsS -b "$jar" -c "$jar" -D /tmp/login.headers -H "$origin" -H "$json" -H "X-CSRF-Token: $token" -d "$creds" "$base/auth/login")"
+          echo "$login" | jq -e '.user.role == "ADMIN" and (.user | has("passwordHash") | not)'
+          grep -i '^set-cookie: rt_session=' /tmp/login.headers | grep -qi 'httponly'
+          grep -i '^set-cookie: rt_session=' /tmp/login.headers | grep -qi 'samesite=strict'
+          token="$(echo "$login" | jq -r .csrfToken)"
+          curl -fsS -b "$jar" "$base/auth/me" | jq -e '.user.email == "admin@roadtrack.local"'
+          curl -fsS -b "$jar" "$base/packages" | jq -e '[.packages[].code] == ["PKG-1","PKG-2"]'
+
+          # Logout ends the session; the old cookie no longer works.
+          cp "$jar" /tmp/old-session.txt
+          curl -fsS -b "$jar" -c "$jar" -H "$origin" -H "$json" -H "X-CSRF-Token: $token" -d '{}' "$base/auth/logout" | jq -e '.csrfToken | length > 0'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/old-session.txt "$base/auth/me")" = "401"
+
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color
