@@ -1,5 +1,5 @@
-// Public surface of the pure domain. Later M1 steps add the rule pipeline,
-// revisions, cascade and strip painting here.
+// Public surface of the pure domain. Later M1 steps add revisions, cascade
+// and strip painting here.
 
 export { DomainError, violation } from './errors.js';
 export { assertValidLayerOrder, orderLayers, lowerLayerOf, layersAbove } from './layers.js';
@@ -10,3 +10,10 @@ export {
   validateActionPayload,
 } from './stateMachine.js';
 export { effectiveApproved, openRisk, certified, progress, kmDone } from './coverage.js';
+export {
+  runRules,
+  RULESETS,
+  rangeInsidePackage,
+  lowerLayerCertified,
+  noOverlapOnLayer,
+} from './rules/index.js';
