@@ -8,6 +8,7 @@
 | Scope | Web application: React SPA + Express API + PostgreSQL |
 | Source of truth for requirements | Rodic case-study PDF (not stored in this repository) |
 | Decisions made during implementation | [`DECISIONS.md`](DECISIONS.md) |
+| Requirement-by-requirement traceability | [`REQUIREMENTS.md`](REQUIREMENTS.md) |
 
 This document records **what** the system does, **why** it is built this way, and the **rules** it enforces. Sections 21 (business rules) and 22 (assumptions) are the definitive lists.
 
@@ -18,7 +19,8 @@ This document records **what** the system does, **why** it is built this way, an
 | M0 foundation: monorepo, API and web skeletons, Docker Compose, CI | **implemented** |
 | M1 pure domain (§6–§12): chainage, intervals, enums and schemas (`packages/shared`); layers, state machine, rule pipeline, coverage, revisions, Variant B cascade, invariants and strip painting (`apps/api/src/domain`) | **implemented and tested**, coverage-gated in CI |
 | M2 database (§5, §13, §14): Prisma schema, hand-written SQL migrations (constraints, triggers, grants), transaction helpers, error mapper, status history, migrate service and idempotent seed | **implemented and tested** against PostgreSQL 17 (integration suite in CI) |
-| Authentication, API, services, frontend features (§15, §16, §18) | **designed**, built in M3–M9 |
+| M3 authentication and request security (§15): JWT sessions, logout, CSRF and origin checks, JSON-only writes, rate-limited login, role and scope guards, the error-status table, scoped package reads | **implemented and tested** (unit + PostgreSQL integration security suite) |
+| RFI API, services, frontend features (§16, §18) | **designed**, built in M4–M9 |
 
 Where a section describes planned behaviour, it says so. §24 lists every milestone with its status.
 
@@ -125,6 +127,7 @@ Every function is pure: inputs in, frozen results out, no database, clock or HTT
 | `apps/api/src/domain/cascade.js` | §11 revocation plan, cascade, flag guards | `revocationImpact`, `supersededFlags`, `checkClearFlag`, `checkResolveByRevoke`, `flagRevocationRanges` |
 | `apps/api/src/domain/invariants.js` | §11 invariants as checkable breaches | `checkFoundation`, `checkStack`, `checkRevocations`, `checkRevisionTree`, `checkInvariants` |
 | `apps/api/src/domain/paint.js` | §10 strip-view colours | `STRIP_PRIORITY`, `paintRanges`, `paintStrip` |
+| `apps/api/src/domain/access.js` | package scope (§15, M3): who acts on and who sees a package | `isContractorOf`, `isAssignedTo`, `canViewPackage` |
 | `apps/api/src/domain/index.js` | the public surface of the domain | re-exports all of the above |
 
 ### Why this shape
@@ -592,7 +595,7 @@ There are three helpers, each used for one kind of access:
 - **Command context.** `roadtrack.actor_id`, `roadtrack.command_at` (the command clock, ISO-8601) and `roadtrack.request_id` are transaction-local settings. The status-history trigger reads them (DB17); a status change without them is refused (RT008).
 - **Errors.** Every error, whether from `fn` or from COMMIT, goes through `mapDbError` (§16), and the transaction is rolled back. Nesting is refused: it could take a second package lock and break the lock order.
 - **Limits.** `maxWait` 5 s for a pooled connection; an interactive-transaction `timeout` of 30 s, covering two lock waits plus the work.
-- **UTC.** `createPrisma` pins every session to UTC. Prisma's pg adapter sends DateTimes without an offset, and a server in another time zone would otherwise store shifted instants.
+- **UTC.** `createPrisma` pins every session to UTC. Prisma's pg adapter sends DateTimes without an offset, and a server in another time zone would otherwise store shifted instants. The pin is merged into the URL's own `options` parameter (`db/connection.js`), because `pg` lets a URL `options` value replace one passed in the config; that bug was found and fixed in M3.
 
 | Design point | Reason |
 |---|---|
@@ -636,30 +639,70 @@ Operations that take the package lock: create/edit draft, submit, schedule, insp
 
 ## 15. Security
 
-> **Status: designed; built in M3.** Already in place since M0: helmet security headers, a 100 kb JSON body limit, request ids, a central error handler that never leaks internal details, and Zod-validated configuration that fails fast.
+> **Status: implemented (M3).**
+> - **Code:** `apps/api/src/auth/`, `src/middleware/{auth,requestSecurity}.js`, `src/routes/auth.js`, `src/config/env.js`.
+> - **Tests:** the security suite in `apps/api/test/{unit,integration}/auth`.
+> - **Since M0:** helmet security headers, a 100 kb JSON body limit, request ids, and a central error handler that never leaks internal details.
 
 | Area | Decision |
 |---|---|
-| Passwords | bcrypt, cost 12; login rate-limited |
-| Session | JWT HS256 (algorithm pinned), 8-hour expiry, claims `sub, role, tv, jti`; secret ≥ 32 bytes from the environment |
-| Cookie | `__Host-rt_session` in production: HttpOnly, Secure, SameSite=Strict, Path=/ |
-| Revocation of sessions | `token_version` is checked on every request; logout increments it, which ends **all** of that user's sessions |
-| CSRF | (1) SameSite=Strict, (2) Origin/Referer allowlist on every write including login (if both are missing, the request is rejected), (3) signed double-submit `X-CSRF-Token`, (4) JSON-only writes |
-| CORS | Not needed: the SPA and API are served from one origin. A split-origin setup is documented but not used. |
-| Authorisation | Role from the state-machine table, plus resource scope: contractors see only their company's packages; engineers act only on assigned packages; out-of-scope resources return **404** |
-| Input | Zod `.strict()` on body, query and params (no mass assignment: clients can never set `status`, `version` or `approved_by`) |
-| Hardening | helmet (CSP, HSTS in production), JSON size limit, central error handler without stack traces, pino logs with request IDs |
-| Production guard | The API refuses to start with `NODE_ENV=production` and a default or short `JWT_SECRET`. The dev clock override is never registered in production. |
+| Passwords | bcrypt, cost 12 (`bcryptjs`). Failed logins are rate-limited (in memory, 15-minute window: 5 per e-mail and 20 per IP) → 429 `RATE_LIMITED` with `Retry-After`. Unknown e-mail, inactive account and wrong password get the same 401 `INVALID_CREDENTIALS` and the same bcrypt work ([DEC-28](DECISIONS.md#dec-28--session-validation-logout-and-login-hardening)). |
+| Session | JWT, HS256 only (`alg: none` and other algorithms refused), 8-hour expiry. Claims are exactly `sub, role, tv, jti` (plus `iat`, `exp`). The secret is `JWT_SECRET`, at least 32 bytes. |
+| Cookie | `__Host-rt_session` in production, `rt_session` on plain http in development. HttpOnly, SameSite=Strict, Path=/, Max-Age 8 h, Secure in production ([DEC-27](DECISIONS.md#dec-27--cookies-origins-and-secret-rules)). |
+| Session check | On **every** request the user row is re-read. The session is valid only if the user exists and is active, the role equals the token's role, and `token_version` equals `tv`. Otherwise the request is treated as signed out: protected routes return 401 `UNAUTHENTICATED` and clear the cookie. |
+| Revocation of sessions | Logout increments `token_version`, which ends **all** of that user's sessions; it is audited (`auth.logout`). Successful logins are audited (`auth.login`). |
+| CSRF | Four layers, all on every write (any method other than GET/HEAD/OPTIONS), **including login**: (1) SameSite=Strict cookies; (2) an Origin/Referer allowlist (`ALLOWED_ORIGINS`): a write with neither header, or with `Origin: null`, is refused (403 `ORIGIN_NOT_ALLOWED`); (3) a signed double-submit `X-CSRF-Token`, bound to the session (403 `CSRF_TOKEN_INVALID`; [DEC-26](DECISIONS.md#dec-26--csrf-token-design)); (4) JSON-only writes (415 `UNSUPPORTED_MEDIA_TYPE`) |
+| CORS | Not needed: the SPA and API are served from one origin (nginx; Vite proxies in development). No CORS headers are sent. |
+| Authorisation | Authentication decides **who**: `req.session` with the user and a domain **actor** `{ id, role, companyId, packageIds }` built from the database, never from the request. Authorisation decides **what**: `requireRole` for role-only routes; `domain/access.js` for package scope (contractors their company's packages, engineers their assigned packages, project managers and admins all, [DEC-29](DECISIONS.md#dec-29--package-visibility-and-read-endpoints-in-m3)); the state machine for RFI actions (M4). Out-of-scope resources return **404**, identical to "does not exist" |
+| Input | Zod `.strict()` on body and params (`lib/validate.js`): unknown fields give 400 `VALIDATION`, so clients can never set `role`, `status`, `version` or `approved_by` |
+| Hardening | helmet (CSP, HSTS in production), JSON size limit, `Cache-Control: no-store` on auth responses, central error handler without stack traces, pino logs with request IDs; cookies, `Authorization` and `X-CSRF-Token` are redacted from logs |
+| Production guard | The API refuses to start with `NODE_ENV=production` and a short, default, placeholder or low-variety `JWT_SECRET`, or without https `ALLOWED_ORIGINS`. The seed refuses production. The development clock override (M7) must only be registered outside production. |
+
+### Request pipeline (`apps/api/src/app.js`)
+
+```
+requestId → pino → helmet → GET /health
+→ originCheck (writes: Origin/Referer allowlist)          403 ORIGIN_NOT_ALLOWED
+→ jsonOnly    (writes: Content-Type application/json)     415 UNSUPPORTED_MEDIA_TYPE
+→ express.json (100 kb)                                   400 INVALID_JSON / 413
+→ sessionContext (cookie → JWT verify → user row re-check → req.session or null)
+→ csrfCheck   (writes: header = cookie, MAC valid for session jti or "anonymous")   403 CSRF_TOKEN_INVALID
+→ routes (/auth, /packages; requireAuth → 401 UNAUTHENTICATED, requireRole → 403 FORBIDDEN_ROLE)
+→ 404 → error envelope
+```
+
+### Sign-in flow
+
+1. `GET /api/v1/auth/csrf` returns `{ csrfToken }` and sets the HttpOnly CSRF cookie. Signed out, the token is bound to `anonymous`.
+2. `POST /api/v1/auth/login` with `{ email, password }`, the `X-CSRF-Token` header and a JSON body. The response is `{ user, csrfToken, expiresAt }`:
+   - it sets the session cookie;
+   - it rotates the CSRF token, binding it to the new session's `jti`;
+   - `user` is `{ id, email, name, role, companyId, packageIds }`, never the hash or token version.
+3. `GET /api/v1/auth/me` returns `{ user }`, or 401.
+4. `POST /api/v1/auth/logout` (with the CSRF header):
+   - increments `token_version`, so every session of the user ends;
+   - clears the session cookie;
+   - returns a new anonymous `{ csrfToken }`.
+
+The SPA client (`apps/web/src/lib/apiClient.js`) keeps the CSRF token in memory and never sees the JWT. If a write is refused with `CSRF_TOKEN_INVALID`, it fetches a fresh token and retries the write once.
+
+### Configuration
+
+| Variable | Rule |
+|---|---|
+| `JWT_SECRET` | required; ≥ 32 bytes; in production not a repository default or placeholder, and ≥ 12 distinct characters |
+| `ALLOWED_ORIGINS` | comma-separated origins; default `http://localhost:8080,http://localhost:5173` outside production; required and https-only in production |
+| `NODE_ENV` | `production` enables `__Host-` cookies, Secure and the guards above |
 
 ---
 
 ## 16. API design (`/api/v1`)
 
-> **Status: only `GET /api/v1/health` exists (M0).** Everything else is designed and built in M3–M7.
+> **Status:** `GET /health` (M0); `GET /auth/csrf`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /packages` and `GET /packages/:id` (M3, §15). Everything else is designed and built in M4–M7. Admin endpoints are built in M8 ([DEC-30](DECISIONS.md#dec-30--admin-setup-endpoints-users-packages-layer-order)).
 
 ```
-POST /auth/login · POST /auth/logout · GET /auth/me
-GET  /packages · GET /packages/:id
+GET  /auth/csrf · POST /auth/login · POST /auth/logout · GET /auth/me
+GET  /packages · GET /packages/:id   (scoped: out of scope = 404)
 GET  /rfis?package&layer&status&from&to · GET /rfis/:id   (includes allowedActions, revisions, timeline)
 POST /rfis · PATCH /rfis/:id (DRAFT only)
 POST /rfis/:id/{submit|schedule|inspect|approve|reject|partial-approve|revise|revoke}
@@ -676,16 +719,19 @@ Every command body carries `expectedVersion`. Error format: `{ "error": { "code"
 
 | Status | Codes |
 |---|---|
-| 400 | VALIDATION, INVALID_JSON (M0) |
-| 401 / 403 / 404 | not authenticated / wrong role (FORBIDDEN_ROLE) / not found or out of scope (NOT_FOUND, FORBIDDEN_SCOPE) |
-| 409 | INVALID_TRANSITION, STALE_RFI, OVERLAP |
-| 413 | PAYLOAD_TOO_LARGE (M0) |
-| 415 | non-JSON write |
-| 422 | LAYER_NOT_CERTIFIED, AT_RISK, ALREADY_REVOKED, CLEAR_GUARD |
-| 500 | INTERNAL (M0) |
+| 400 | VALIDATION, INVALID_JSON, INVALID_CHAINAGE, INVALID_RANGE, REASON_REQUIRED, LAB_REF_REQUIRED |
+| 401 | UNAUTHENTICATED (no valid session), INVALID_CREDENTIALS (failed login) |
+| 403 | FORBIDDEN_ROLE, ORIGIN_NOT_ALLOWED, CSRF_TOKEN_INVALID |
+| 404 | NOT_FOUND; a domain FORBIDDEN_SCOPE is answered as NOT_FOUND (BR-61) |
+| 409 | INVALID_TRANSITION, STALE_RFI, OVERLAP, CONFLICT (unique key already used) |
+| 413 | PAYLOAD_TOO_LARGE |
+| 415 | UNSUPPORTED_MEDIA_TYPE (write without a JSON body) |
+| 422 | RANGE_OUTSIDE_PACKAGE, LAYER_NOT_CERTIFIED, AT_RISK, ALREADY_REVOKED, CLEAR_GUARD |
+| 429 | RATE_LIMITED (with `Retry-After`) |
+| 500 | INTERNAL (also for any unknown code) |
 | 503 | BUSY_RETRY (lock timeout, SQLSTATE 55P03) |
 
-All codes are defined in `ERROR_CODES` (`packages/shared/src/enums.js`). The domain raises some codes that the table above doesn't place yet: `INVALID_CHAINAGE`, `INVALID_RANGE`, `RANGE_OUTSIDE_PACKAGE`, `REASON_REQUIRED` and `LAB_REF_REQUIRED`. Their HTTP status, and the code names for 401 and 415, are decided in M3/M4 ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). Domain errors carry no HTTP status; the mapping lives in the API layer.
+All codes are defined in `ERROR_CODES` (`packages/shared/src/enums.js`). Their statuses are defined in one place, `apps/api/src/lib/httpStatus.js` ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes), decided in M3). Domain errors carry no HTTP status: the error handler looks it up.
 
 **Database errors** (`apps/api/src/db/errors.js`, `mapDbError`).
 
@@ -700,13 +746,14 @@ Where the SQLSTATE comes from:
 | RT002 (DB5), RT003 (DB6), 23P01 on `rfi_open_no_overlap` and other exclusions | overlap with approved coverage or open RFIs | 409 OVERLAP |
 | 23P01 on `revocation_no_double` (DB2) | concurrent double revocation | 409 ALREADY_REVOKED |
 | 23P01 on `rfi_one_revision_per_rejection` / `rfi_one_rework_per_revocation`, 23505 on `approval_segment_rfi_id_key` | a second revision, rework or approval | 409 INVALID_TRANSITION |
+| 23505 on any other unique key | a duplicate e-mail, code or name | 409 CONFLICT (`details.field` for known keys) |
 | RT001 lock not held, RT004 containment, RT005 relationship, RT006 status rule, RT007 invariant at commit, RT008 missing command context, RT009 status vs facts, RT010 append-only, RT011 flag write-once, RT012 RFI identity or frozen range, RT013 frozen layer order or company kind; any other database error | a programming error: the application checks first | 500 INTERNAL (generic message, original kept as `cause` for the log) |
 
 Non-database errors are returned unchanged.
 
 `ALREADY_REVOKED` is 422 when the application's own check (`revocationImpact`) refuses a request. The 409 above only arises when two revocations race and the database backstop decides.
 
-Other unique violations (for example a duplicate e-mail) are 500 until the M3 admin API checks them first ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). A reversed range (start > end) fails with SQLSTATE 22000 when the generated `int4range` column is computed, before any CHECK; requests are validated by Zod before reaching the database.
+Other unique violations (for example a duplicate e-mail) are 409 `CONFLICT`, with `details.field` for known keys ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). A reversed range (start > end) fails with SQLSTATE 22000 when the generated `int4range` column is computed, before any CHECK; requests are validated by Zod before reaching the database.
 
 ---
 
@@ -737,7 +784,8 @@ Integration tests run against PostgreSQL 17 in GitHub Actions. Locally they run 
   - **`seed`:** run twice, with identical tables afterwards;
   - **`crosscheck.*`:** the §11 worked cascade replayed in PostgreSQL, plus a randomized property comparing SQL coverage and invariants with `coverage.js` / `invariants.js` and checking that the database refuses exactly the writes the domain considers invalid.
 - **Integration harness:** `npm run test:integration` migrates a template database once per run with `prisma migrate deploy` (the Docker and CI path) and gives each test file its own clone ([DEC-25](DECISIONS.md#dec-25--integration-test-databases)).
-- **Web:** shell rendering tests, plus a guard that the running jsdom is the pinned version (DEC-19).
+- **Authentication and request security (M3):** unit tests for tokens, CSRF, cookies, the rate limiter, passwords, configuration, middleware, the status table and validation; and PostgreSQL integration tests in `test/integration/auth`, run as the least-privilege role. They cover login, session checks (expiry, signature, `alg: none`, claims, `token_version`, role change, deactivation), logout (all sessions end), CSRF and origin refusals, 415, cookie attributes in development and production, rate limiting, roles and scope for every seeded user, the audit rows, `no-store`, 409 `CONFLICT`, and a database outage.
+- **Web:** shell rendering tests, the API client (CSRF handling, retry, error envelope), plus a guard that the running jsdom is the pinned version (DEC-19).
 
 ### Commands
 | Command | Runs |
@@ -932,13 +980,13 @@ Findings that shaped the design:
 | M0 | Monorepo, tooling, API/web skeletons, Docker Compose, CI, this document | CI green; `docker compose up --build --wait` gives healthy db, api and web; `GET /api/v1/health` through nginx returns `{status:"ok", db:"ok"}` | **done** (`b51cfd6`) |
 | M1 | Pure domain: chainage, state machine, rule pipeline, partial split, cascade, progress, paint, invariants | unit + property tests green; ~100 % coverage of `domain/` | **done** (see below) |
 | M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI | **done** (see below) |
-| M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green | planned |
+| M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green | **done** |
 | M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests | planned |
 | M5 | Partial approval | panel step 3 (0.300 km) | planned |
 | M6a | Revocation, cascade, rework drafts, impact preview | revocation and concurrency tests | planned |
 | M6b | Flag resolution, as-of history | full Variant B walkthrough test | planned |
 | M7 | Progress, strip, stuck, plans, planned vs actual, dev clock | API tests + stress run with invariants | planned |
-| M8 | Frontend shell and RFI flows | full flow works in the browser | planned |
+| M8 | Frontend shell and RFI flows; admin setup of users, packages and layer order (API + screens, DEC-30) | full flow works in the browser | planned |
 | M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI | planned |
 | M10 | Hardening, README, recording, slides | submission-ready | planned |
 
@@ -958,6 +1006,12 @@ Findings that shaped the design:
 | M1.10 | Strip-view painting | `0c98c33` |
 | M1.11 | Domain coverage gate in CI | `b9ece28` |
 | M1.12 | Documentation and decision record | this document's update |
+
+### M3 steps
+
+| Step | Content | Commit |
+|---|---|---|
+| M3 | Session authentication (JWT cookie, per-request user check, logout), CSRF and origin protection, JSON-only writes, rate-limited login, role and scope guards, the status table (DEC-15), scoped package reads, the web API client, the security test suite, the Compose sign-in smoke test, requirements traceability | the M3 commits |
 
 ### M2 steps
 

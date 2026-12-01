@@ -13,7 +13,7 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 | Milestone | Item |
 |---|---|
-| M3 / M4 | [DEC-15](#dec-15--http-status-for-domain-codes) HTTP status for domain codes; names for 401 and 415 |
+| M8 | [DEC-30](#dec-30--admin-setup-endpoints-users-packages-layer-order) admin setup of users, packages and layer order (required by the brief) |
 | M4 | [DEC-13](#dec-13--rework-range-semantics) whether the edit action may shrink a rework draft (the database already keeps it inside its revocation) |
 | M6a | [DEC-12](#dec-12--multi-piece-revoke-resolution) REVOKE resolution when the flagged approval has a hole (the database now refuses the unsafe half-done case at commit) |
 | M7 / M9 | [DEC-07](#dec-07--strip-classification-timing-d6) use the M2 status history to replay past-date strips |
@@ -161,8 +161,17 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-15 — HTTP status for domain codes
 - **Context.** §16 doesn't place `INVALID_CHAINAGE`, `INVALID_RANGE`, `RANGE_OUTSIDE_PACKAGE`, `REASON_REQUIRED` or `LAB_REF_REQUIRED`, and doesn't name the codes for 401 and 415.
-- **Status — OPEN (M3/M4).** Suggestion: 400 for malformed input (`INVALID_CHAINAGE`, `INVALID_RANGE`, `REASON_REQUIRED`, `LAB_REF_REQUIRED`), 422 for `RANGE_OUTSIDE_PACKAGE` (a business rule); 401 and 415 names added with authentication (M3).
-- **Milestone.** M3/M4.
+- **Decision — IMPLEMENTED (M3).** One table in the API, `apps/api/src/lib/httpStatus.js`, gives every code its status (domain errors carry none).
+  - **Malformed input, 400:** `VALIDATION`, `INVALID_JSON`, `INVALID_CHAINAGE`, `INVALID_RANGE`, `REASON_REQUIRED`, `LAB_REF_REQUIRED`.
+  - **Not signed in, 401:** `UNAUTHENTICATED` (no valid session) and `INVALID_CREDENTIALS` (failed login).
+  - **Refused, 403:** `FORBIDDEN_ROLE`, `ORIGIN_NOT_ALLOWED`, `CSRF_TOKEN_INVALID`.
+  - **Not found, 404:** `NOT_FOUND`, and `FORBIDDEN_SCOPE`. A domain `FORBIDDEN_SCOPE` is answered as a generic `NOT_FOUND`, because the domain message would reveal that the resource exists (BR-61).
+  - **Other 4xx:** 413 `PAYLOAD_TOO_LARGE`; 415 `UNSUPPORTED_MEDIA_TYPE`; 429 `RATE_LIMITED` (with `Retry-After`).
+  - **Conflicts, 409:** `INVALID_TRANSITION`, `STALE_RFI`, `OVERLAP`, `CONFLICT`.
+  - **Business rules, 422:** `RANGE_OUTSIDE_PACKAGE`, `LAYER_NOT_CERTIFIED`, `AT_RISK`, `ALREADY_REVOKED`, `CLEAR_GUARD`.
+  - **Server side:** 500 `INTERNAL` (also for any unknown code); 503 `BUSY_RETRY`.
+  - **Unique violations.** Since M3 a database unique violation (23505) other than the ones mapped in M2 is 409 `CONFLICT`. For a known key (e-mail, codes, names) `details.field` names the field. This replaces the M2 interim 500, and its unit test was updated on purpose.
+- **Milestone.** M3.
 
 ## DEC-16 — Leftover CI triggers
 - **Context.** `.github/workflows/ci.yml` still triggers on pushes to `develop` and `feature/**` and on pull requests to `main`/`develop`, from the M0 branch model. The project now works on `main` only.
@@ -246,3 +255,69 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Decision — IMPLEMENTED (M2).** `npm run test:integration` migrates a template database once per run with `prisma migrate deploy`, the same command used by Docker and CI. Each test file then works in its own clone (`CREATE DATABASE … TEMPLATE …`), dropped afterwards.
 - **Rationale.** Layers are frozen once an RFI exists (DB9), so tests cannot share one database. Cloning is fast, and every run proves the migrations build a database from scratch.
 - **Milestone.** M2.
+
+## DEC-26 — CSRF token design
+- **Context.** §15 asks for a "signed double-submit `X-CSRF-Token`" on every write, **including login**, but doesn't say how the SPA obtains the token or what it is signed with.
+- **Decision — IMPLEMENTED (M3).**
+  - **Format.** A token is `v1.<nonce>.<mac>` with `mac = HMAC-SHA256(csrfKey, nonce + "." + binding)`. The binding is the session's `jti` when signed in, or `anonymous` before login. `csrfKey` is derived from `JWT_SECRET` with a fixed label, so it is a different key from the one that signs sessions.
+  - **Delivery.** The token is sent twice:
+    - in an **HttpOnly** cookie (`__Host-rt_csrf` in production);
+    - in the JSON body of `GET /auth/csrf`, and of login and logout, which rotate it.
+    The SPA keeps the body copy **in memory** and echoes it in `X-CSRF-Token`.
+  - **Acceptance.** A write is accepted only if header and cookie are identical **and** the MAC is valid for the current binding.
+  - **Rotation.** Login issues a token bound to the new session and logout an anonymous one. A token from before login, or from another session, is refused.
+- **Rationale.** Because the cookie is HttpOnly, no script can read the token from it. A cross-site page can't read the body copy (no CORS). It can't plant a valid token either:
+  - SameSite=Strict and the `__Host-` prefix stop it setting or overwriting the cookie;
+  - the binding stops reuse across sessions.
+  The defence also doesn't depend on JavaScript being able to read cookies.
+- **Milestone.** M3.
+
+## DEC-27 — Cookies, origins and secret rules
+- **Decision — IMPLEMENTED (M3).**
+  - **Cookie names.** In production: `__Host-rt_session` and `__Host-rt_csrf`. Elsewhere: `rt_session` and `rt_csrf`. The `__Host-` prefix requires Secure, and local development runs on plain `http://localhost`.
+  - **Cookie attributes.** Both cookies are HttpOnly, SameSite=Strict and Path=/, with Max-Age 8 h, and Secure in production.
+  - **Allowed origins.** `ALLOWED_ORIGINS` is a comma-separated list of origins.
+    - In development and test it defaults to `http://localhost:8080` (nginx) and `http://localhost:5173` (Vite).
+    - In production it is required and every origin must be https.
+    - A write whose Origin, or else Referer, is not listed, or which has neither, gets 403 `ORIGIN_NOT_ALLOWED`. An Origin of `null` is refused.
+  - **JWT secret.** `JWT_SECRET` must be at least 32 bytes in every environment. In production the API refuses to start when it is:
+    - the Compose default or the `.env.example` placeholder;
+    - anything containing change-me, dev-only, example or placeholder;
+    - a value with fewer than 12 distinct characters.
+    Error messages never include the value.
+- **Not yet applicable.** The development clock override (C10) is built in M7. It must be registered only when `NODE_ENV` is not production.
+- **Milestone.** M3.
+
+## DEC-28 — Session validation, logout and login hardening
+- **Decision — IMPLEMENTED (M3).**
+  - **Token check.** HS256 only, so `alg: none` and every other algorithm are refused. The claims must be exactly `sub, role, tv, jti, iat, exp`, and the lifetime at most 8 h.
+  - **User check.** The user row is re-read on **every** request. A session ends when the user is inactive, missing, has a different role from the token, or a different `token_version`. An invalid session is treated as signed out; protected routes return 401 and clear the stale cookie.
+  - **Logout.** Logout increments `token_version` (conditional on the version the session carried, so concurrent logouts increment once). This ends **all** of the user's sessions, as §15 specifies. It is audited as `auth.logout`. A successful login is audited as `auth.login`.
+  - **Login.** It answers unknown e-mail, inactive account and wrong password with the same 401 `INVALID_CREDENTIALS`. It always runs one bcrypt comparison (against a dummy hash for unknown accounts), so neither the response nor its timing reveals which e-mails exist.
+  - **Rate limiting.** In memory, failed attempts only, in a 15-minute window: 5 per e-mail and 20 per IP, then 429 `RATE_LIMITED` with `Retry-After`. A correct password is refused while blocked. In-memory state suits the single API instance; several instances would need a shared store.
+- **Rationale.** Re-reading the user costs one indexed query per request. In exchange, deactivation, role changes and logout take effect immediately, not after up to 8 hours.
+- **Known limitations (accepted).**
+  - The limiter's memory is capped at 10,000 keys. Under an address-spraying attack the oldest keys are evicted, which can include a blocked one.
+  - The client IP comes from `X-Forwarded-For` as trusted from loopback and private addresses (the nginx hop). A client on the same private network as the API could therefore vary its claimed IP; the per-e-mail limit still applies.
+  - After a session is ended elsewhere, the SPA's session-bound CSRF token no longer matches. The client (`apiClient.js`) then fetches a fresh token and retries once.
+- **Milestone.** M3.
+
+## DEC-29 — Package visibility and read endpoints in M3
+- **Context.** §15 says contractors see only their company's packages and engineers act only on assigned packages. It does not say what engineers may **see**.
+- **Decision — IMPLEMENTED (M3).** Least privilege, in `domain/access.js` (`canViewPackage`):
+  - contractors see their company's packages;
+  - engineers see their assigned packages;
+  - project managers and admins see all.
+  The state machine now uses the same `isContractorOf` / `isAssignedTo` predicates, so viewing and acting share one rule. `GET /packages` and `GET /packages/:id` (read-only) are built in M3 to deliver "RBAC + scope" end to end. Out-of-scope and missing packages get the same 404.
+- **Milestone.** M3.
+
+## DEC-30 — Admin setup endpoints (users, packages, layer order)
+- **Context.** §16 lists `/admin/users`, `/admin/packages` and `/admin/layers`, but no milestone in §24 owned them. Re-reading the brief during M3 showed this is a **requirement**, not an option: *"Admin: sets up packages (each 20 km, from 0+000 to 20+000), the layer order and users"* ([REQUIREMENTS.md](REQUIREMENTS.md), U4).
+- **Decision — DECIDED (M3), to be implemented in M8.** The admin API and screens are built together in M8, next to the other frontend flows. M3 does not build them, because authentication does not depend on them. The groundwork is ready:
+  - password hashing (`auth/passwords.js`);
+  - 409 `CONFLICT` for duplicate e-mails and codes;
+  - `requireRole`;
+  - `runConfigCommand` for layer and package changes;
+  - the database rules: package bounds fixed at 0–20000, and layer order frozen once any RFI exists.
+  Until M8 the seed provides the users, packages and layers.
+- **Milestone.** M8.
