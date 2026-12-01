@@ -25,10 +25,33 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # One-shot job: applies the migrations as the schema owner, then runs the
+  # idempotent development seed as the least-privilege application role.
+  # api starts only after this job exits with code 0, so a failed migration
+  # or seed makes `docker compose up --wait` fail.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Prisma CLI (migrate deploy) connects as the schema owner.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roadtrack}:${POSTGRES_PASSWORD:-roadtrack_dev_only}@db:5432/roadtrack
+      # The seed connects as the application role (DB15 grants are enough).
+      SEED_DATABASE_URL: postgresql://roadtrack_app:${APP_DB_PASSWORD:-roadtrack_app_dev_only}@db:5432/roadtrack
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-roadtrack-dev-only}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+      target: runtime
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 4000
@@ -37,6 +60,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:4000/api/v1/health > /dev/null || exit 1']
       interval: 5s

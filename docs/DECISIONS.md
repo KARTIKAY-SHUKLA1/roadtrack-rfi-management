@@ -1,6 +1,6 @@
 # RoadTrack: Decision record
 
-Decisions taken while implementing the architecture, and the questions still open. Each entry was checked against the code at commit `b9ece28` and against [`ARCHITECTURE.md`](ARCHITECTURE.md).
+Decisions taken while implementing the architecture, and the questions still open. DEC-01 to DEC-18 were checked against the code at commit `b9ece28`. The M2 entries (DEC-03, DEC-07, DEC-11, DEC-13, DEC-16 and DEC-19 updated; DEC-20 onward new) were checked against the M2 code. See also [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 - The **business rules** (BR-xx) and **deliberate deviations from the brief** (C1–C10) agreed before implementation live in `ARCHITECTURE.md` §21–§22. They are not repeated here.
 - An entry marked **implementation decision** was made during development where the specification is silent or ambiguous. It is not an assignment requirement and can be revisited.
@@ -13,14 +13,10 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 | Milestone | Item |
 |---|---|
-| M2 | [DEC-11](#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags) DB14 risk-flag key versus multi-piece flags |
-| M2 (any time) | [DEC-16](#dec-16--leftover-ci-triggers) leftover `develop` / `feature/**` CI triggers |
-| M2 (tooling) | [DEC-19](#dec-19--jsdom-pin-not-effective) jsdom pin not effective; [DEC-03](#dec-03--dependency-and-version-pins) `engines.node` should be ≥ 22.13 |
 | M3 / M4 | [DEC-15](#dec-15--http-status-for-domain-codes) HTTP status for domain codes; names for 401 and 415 |
-| M4 | [DEC-13](#dec-13--rework-range-semantics) whether a rework draft's range may be edited |
-| M6a | [DEC-12](#dec-12--multi-piece-revoke-resolution) REVOKE resolution when the flagged approval has a hole |
-| M2/M4 → M7/M9 | [DEC-07](#dec-07--strip-classification-timing-d6) RFI status history for past-date strips |
-| any (confirmation) | [DEC-09](#dec-09--strip-priority-revoked-before-at_risk) REVOKED before AT_RISK, an implementation choice awaiting the owner's confirmation |
+| M4 | [DEC-13](#dec-13--rework-range-semantics) whether the edit action may shrink a rework draft (the database already keeps it inside its revocation) |
+| M6a | [DEC-12](#dec-12--multi-piece-revoke-resolution) REVOKE resolution when the flagged approval has a hole (the database now refuses the unsafe half-done case at commit) |
+| M7 / M9 | [DEC-07](#dec-07--strip-classification-timing-d6) use the M2 status history to replay past-date strips |
 
 ---
 
@@ -42,11 +38,11 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Decision — IMPLEMENTED** (blueprint D3 and later checks). All versions are exact.
   - **Test dependencies:** `fast-check` 4.11.0 and `@vitest/coverage-v8` 5.1.2 (matching Vitest 5.1.2) in `shared` and `api`; `zod` 4.6.7 in `shared`.
   - **ESLint 9.39.5, not 10:** `eslint-plugin-react` 7.37.5 does not support ESLint 10.
-  - **jsdom 29.1.1 (intended):** jsdom 30+ requires Node ≥ 22.22.2, which the development machine (22.18) does not meet. **The pin is not effective; see [DEC-19](#dec-19--jsdom-pin-not-effective).**
-  - **For M2 (validated, §23):** Prisma 7.10.1 (stable, not the 8.0 release candidate) with the `prisma-client-js` generator (JavaScript output).
+  - **jsdom 29.1.1:** jsdom 30+ requires Node ≥ 22.22.2, which the development machine (22.18) does not meet. The pin is effective since M2.1 ([DEC-19](#dec-19--jsdom-pin-not-effective)).
+  - **M2:** Prisma 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`; stable, not the 8.0 release candidate) with the `prisma-client-js` generator (JavaScript output); `bcryptjs` 3.0.3 (pure JavaScript, no native build in Alpine images) for the seed's password hashes, reused by M3.
 - **Consequences.**
   - Upgrades are deliberate changes, verified by `npm run check` and CI.
-  - **Known inconsistency (OPEN, trivial):** the root `package.json` declares `engines.node >= 22.12.0`, but jsdom 29.1.1 needs ≥ 22.13, so the effective minimum is **Node 22.13** (as the README states). Aligning the `engines` field is a one-line change for the next tooling commit. CI uses the latest 22.x via `.nvmrc`.
+  - `engines.node` is `>=22.13.0` (jsdom 29.1.1's floor; Prisma 7.10.1 needs ≥ 22.12), consistent with the README. `.nvmrc` stays at major `22`, so CI uses the latest 22.x. Resolved in M2.1 (`72c10c6`).
 
 ## DEC-04 — Layer-rule message format
 - **Decision — IMPLEMENTED** (blueprint D4).
@@ -85,8 +81,14 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Context.** Blueprint D6 deferred classifying RFIs into strip colours to M7, because colours such as UNDER_INSPECTION and REJECTED depend on RFI statuses.
 - **Decision — IMPLEMENTED in M1.10, superseding D6 at the owner's request.** `paintStrip` classifies every colour from the facts and the RFI statuses supplied by the caller.
 - **Limitation — OPEN.** REVOKED, AT_RISK and APPROVED come from timestamped facts and are exact for any past date. UNDER_INSPECTION and REJECTED use the current statuses supplied, because the domain has no status history.
-- **Consequences.** An accurate past-date strip replay needs RFI status history. The audit log (M2/M4) should record status transitions so M7/M9 can rebuild statuses as of T.
-- **Milestone.** M1.10; resolution in M2/M4 (data) and M7/M9 (replay).
+- **Consequences.** An accurate past-date strip replay needs RFI status history.
+- **Resolution of the data side — IMPLEMENTED (M2).** A dedicated append-only table `rfi_status_history` (`from_status`, `to_status`, `changed_at`, `changed_by`, `request_id`), rather than parsing the audit log:
+  - It is written **by the database**: an AFTER trigger on every RFI insert and status change. No application path can change a status without leaving a row.
+  - `changed_at` and `changed_by` come from the command context that `runPackageCommand` sets (`roadtrack.command_at`, `roadtrack.actor_id`), so the history uses the same clock as the facts, including the development clock. A status change without that context is refused (RT008), and so is a timestamp earlier than the RFI's previous row.
+  - The table is append-only (UPDATE, DELETE and TRUNCATE refused), and the application role has INSERT and SELECT only.
+  - Status at T = the `to_status` of the RFI's last history row with `changed_at ≤ T`. The mutable `rfi.status` column stays as the fast current value, never as history.
+- **Still to do.** M7/M9 feed statuses as of T into `paintStrip` from this table.
+- **Milestone.** M1.10; data in M2; replay in M7/M9.
 
 ## DEC-08 — Coverage gate: thresholds and scope
 - **Decision — IMPLEMENTED** (blueprint D8, M1.11).
@@ -103,14 +105,14 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-09 — Strip priority: REVOKED before AT_RISK
 - **Context.** BR-43 gives "REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED", one tier for the first two without an order. They can apply to the same metre (a still-open flag over a revoked stretch, or a flagged rework under inspection).
-- **Decision — IMPLEMENTED (implementation decision).** Priority is `REVOKED > AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED` (`STRIP_PRIORITY`). REVOKED covers only metres that are **not approved again**: a re-approval shows APPROVED (BR-51).
+- **Decision — DECIDED and IMPLEMENTED.** Priority is `REVOKED > AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED` (`STRIP_PRIORITY`). REVOKED covers only metres that are **not approved again**: a re-approval shows APPROVED (BR-51). Implemented in M1.10 as an implementation decision; **confirmed by the project owner on 2026-12-02** (option A of: A REVOKED first, B AT_RISK first, C a combined status).
 - **Rationale.**
   - §10, BR-43 and the `STRIP_STATUS` enum all name REVOKED first.
   - A revocation is final, while a flag is provisional.
   - Showing "at risk" over revoked work would understate it.
   - Without the "not approved again" rule, REVOKED > APPROVED would hide every re-approval.
-- **Consequences.** It is not an assignment requirement. Changing it means changing one constant and its tests. **Awaiting the owner's confirmation.**
-- **Milestone.** M1.10.
+- **Consequences.** It is not an assignment requirement. It affects only the strip colours, never progress figures (computed from coverage) or the database (colours are derived, never stored). Changing it later means changing one constant and its tests.
+- **Milestone.** M1.10; confirmed during M2.
 
 ## DEC-10 — Own-layer risk rule (`notAtRisk`)
 - **Context.** §7 requires "no open risk flag on the range" for approve; BR-32 says no part of a partial approval may be at risk; BR-52 says flags block approval **and new submissions** on their metres. The first M1.7 commit (`0b6969a`) checked only the layer below.
@@ -120,16 +122,21 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-11 — DB14: risk-flag uniqueness versus multi-piece flags
 - **Context.** DB14 (§5) plans `UNIQUE (rfi_id, revocation_id)` on `risk_flag`, and a flag row has one `start_m`/`end_m`. But BR-50 requires each flag to cover **exactly** `X ∩ live range`. For an approved RFI whose effective approval already has a revoked hole inside X, that intersection is **two** disjoint pieces. The domain (`revocationImpact`) therefore returns one flag per piece. One flag spanning both pieces would also cover non-live metres, and because risk is computed per layer, it could wrongly mark another RFI's re-approved metres as at risk.
-- **Status — OPEN (M2).** Options:
-  1. Key `UNIQUE (rfi_id, revocation_id, start_m)`, one row per piece (smallest change; the domain already produces pieces).
-  2. Keep one row per (RFI, revocation) with a multirange column (changes the domain shape and every flag consumer).
-  3. Keep DB14 and refuse revocations that would need two pieces (removes a legitimate case).
-- **Recommendation.** Option 1. Not decided; it must be settled when the M2 schema is written.
+- **Options considered.**
+  1. One row per piece, keyed on `start_m` as well (the domain already produces pieces).
+  2. One row per (RFI, revocation) with a multirange column (changes the domain shape and every flag consumer).
+  3. Keep the original key and refuse revocations that need two pieces (removes a legitimate case).
+- **Decision — IMPLEMENTED (M2): option 1, in a stronger form.** One `risk_flag` row per contiguous piece. Instead of `UNIQUE (rfi_id, revocation_id, start_m)`, the database uses the exclusion constraint `risk_flag_pieces_disjoint`: `EXCLUDE USING gist (rfi_id WITH =, revocation_id WITH =, int4range(start_m, end_m, '[]') WITH &&)`.
+  - Pieces of the same (RFI, revocation) may neither overlap nor touch: the inclusive `[]` range makes touching pieces conflict. Every stored piece is therefore a maximal contiguous piece, exactly what `revocationImpact` produces.
+  - It implies the `start_m` key (two pieces with the same start overlap), so a separate unique index would be redundant.
+  - Insert triggers also require each flag to lie inside its revocation's range and inside the flagged RFI's **live** range at that moment. A flag therefore never covers non-live metres (one broad flag over a hole is refused), and only live RFIs on a layer above the revoked one can be flagged.
+- **Rationale.** No change to the domain; legitimate two-piece cases are stored exactly; duplicates and over-broad flags are refused by the database.
 - **Milestone.** M2.
 
 ## DEC-12 — Multi-piece REVOKE resolution
 - **Context.** Resolving a flag by REVOKE revokes `flag ∩ effective approval` (`flagRevocationRanges`). If the approval has a revoked hole inside the flag, that is two ranges, but a revocation covers one contiguous range. `revocationImpact` with `source: FLAG_RESOLUTION` resolves the source flag in the **first** revocation, which would leave the second piece's metres unprotected (an I-Foundation breach) if the caller stopped there.
 - **Status — OPEN (M6a).** The service must either perform all pieces atomically (one transaction, the source flag resolved only once every piece is revoked) or safely refuse such a resolution. The M1 simulation skips this case deliberately.
+- **M2 backstop.** The commit-time I-Foundation check (DB19, [DEC-22](#dec-22--database-backstops-beyond-db1db15)) refuses a transaction that resolves the source flag while leaving the second piece unprotected, so the unsafe half-done case cannot be stored. `revocation.operation_id` groups the pieces revoked by one command.
 - **Milestone.** M6a.
 
 ## DEC-13 — Rework range semantics
@@ -137,8 +144,14 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Implemented.**
   - `planRevisionChildren` creates the rework draft with **exactly** the revoked range.
   - The invariant `REWORK_WITHIN_REVOCATION` requires a rework revision to stay **within** its revocation's range, so it never escapes, while allowing a later shrink.
-- **Status — OPEN (M4).** Whether the edit action may change a rework draft's range at all (strict "exactly", enforced at edit) or may only shrink it. Decide when the edit endpoint is built; tighten the invariant to equality if editing is forbidden.
-- **Milestone.** M4.
+- **Database (M2) — IMPLEMENTED.** The structural part is enforced by PostgreSQL:
+  - a rework row must reference a revocation of its parent's approval segment, and its range must lie inside that revocation's range, both at insert and on any later range change;
+  - a range can change only while the RFI is a DRAFT (DB9);
+  - one rework per revocation (DB12);
+  - siblings stay disjoint (DB10).
+- **Application level.** That the initial rework equals the revoked range exactly is guaranteed by `planRevisionChildren` and the M6a revoke command, not by the database. The database permits a later shrink inside the revocation, consistent with BR-11 (DRAFT edits) and BR-22 (revisions may shrink).
+- **Status — OPEN (M4, policy only).** Whether the edit action may shrink a rework draft or must keep it exactly equal. If shrinking is forbidden, the M4 edit command refuses range edits on rework drafts (and the invariant can be tightened to equality).
+- **Milestone.** M2 (database); M4 (edit policy).
 
 ## DEC-14 — Partly live flags stay open
 - **Context.** §11 supersedes a flag when "the range is no longer live". A flag can become only partly live (part of its RFI's approval revoked).
@@ -153,8 +166,8 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-16 — Leftover CI triggers
 - **Context.** `.github/workflows/ci.yml` still triggers on pushes to `develop` and `feature/**` and on pull requests to `main`/`develop`, from the M0 branch model. The project now works on `main` only.
-- **Status — OPEN (housekeeping).** The triggers are harmless, since only `main` exists. Narrowing them to `main` is a one-line CI change, best done with the next CI edit (e.g. M2's migration checks).
-- **Milestone.** M2 or any CI change.
+- **Decision — IMPLEMENTED (M2.1, `72c10c6`).** CI triggers on pushes and pull requests to `main` only. All jobs and protections are unchanged.
+- **Milestone.** M2.1.
 
 ## DEC-17 — Revision numbering
 - **Decision — IMPLEMENTED** (BR-20, §8).
@@ -177,5 +190,59 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Context (found during the M1.12 audit).** `apps/web` pins `jsdom` 29.1.1 (DEC-03), but the lockfile also holds **jsdom 31.0.1 at the repository root**, left from the first M0 install and kept as Vitest's optional `jsdom` peer. Vitest is installed once at the root and loads `jsdom` from there.
 - **Evidence.** A temporary probe test in `apps/web` (removed afterwards) reported `navigator.userAgent` = `… jsdom/31.0.1`. `npm ls jsdom` shows `@roadtrack/web → jsdom@29.1.1` and `@roadtrack/api → vitest@5.1.2 → jsdom@31.0.1`.
 - **Impact.** The web tests pass, and CI (latest Node 22.x) meets jsdom 31's engine requirement. Locally on Node 22.18, jsdom 31 runs below its declared engine range, and the documented pin is not what actually runs.
-- **Status — OPEN (next tooling commit, before M8).** Make one jsdom version resolve for Vitest: pin `jsdom` at the root (or with npm `overrides`) to the intended version, then confirm with the same probe. Align `engines.node` (DEC-03) in the same commit.
-- **Milestone.** Before M8 (frontend tests); can be done in M2.
+- **Root cause (M2.1).** The root lockfile entry `node_modules/jsdom` 31.0.1 was marked `peer: true`: npm kept it as Vitest's optional `jsdom: '*'` peer. Worse, the tree was not reproducible:
+  - On CI's newer Node 22, `npm ci` installed it and the web tests ran on jsdom 31.
+  - On Node 22.18, `npm ci` skipped it (optional dependency, engine not met), and Vitest then failed with "Cannot find package 'jsdom'".
+  - `npm ls` crashed on the tree.
+- **Decision — IMPLEMENTED (M2.1, `72c10c6`).** The smallest fix, without overrides or a second pin:
+  - The stale root entry is removed and the lockfile regenerated, so the web workspace's `jsdom` 29.1.1 is the single, hoisted copy.
+  - Vitest's optional peer now dedupes to it (`npm ls jsdom` shows one version).
+  - `engines.node` is raised to `>=22.13.0` (DEC-03).
+- **Verification.** A clean `npm ci` reproduces the tree. A new test, `apps/web/src/test/environment.test.js`, asserts that the running jsdom (from its user agent) equals the exact version declared in `apps/web/package.json`. Against the old lockfile, that test failed in both machine configurations; against the new one it passes.
+- **Follow-up fix (M2 verification).** Adding that second web test file exposed an intermittent failure. When both files run in the same Vitest worker, the side-effect import `@testing-library/jest-dom/vitest` is served from Node's module cache for the second file, so its `expect` lacks the matchers ("Invalid Chai property: toBeInTheDocument").
+  - It reproduced 3/3 with `--no-file-parallelism`, and intermittently after a clean `npm ci`.
+  - `apps/web/src/test/setup.js` now registers the matchers explicitly with `expect.extend(matchers)`, which runs for every file.
+  - After the fix: 3/3 single-worker and 3/3 parallel runs pass.
+- **Milestone.** M2.1.
+
+## DEC-20 — `app_user` instead of `user`
+- **Context.** §5 names the table `user`, a reserved word in PostgreSQL. Every hand-written trigger and query would have to quote it, and an unquoted `user` silently means `current_user`.
+- **Decision — IMPLEMENTED (M2).** The table is `app_user`; the Prisma model is still `User`. Columns are as in §5.
+- **Milestone.** M2.
+
+## DEC-21 — `project` table
+- **Context.** The M2 brief lists projects; §5 has no project table (the PDF speaks of "a road project" with several packages).
+- **Decision — IMPLEMENTED (M2).** `project (id, code, name)`; every package belongs to one project. No business rule depends on it; it groups packages for dashboards and seed data.
+- **Milestone.** M2.
+
+## DEC-22 — Database backstops beyond DB1–DB15
+- **Context.** The M2 brief requires that the database never accept a state the domain considers invalid. DB1–DB15 cover overlaps, containment, immutability and locks, but not the layer invariants, the state machine or the link between an RFI's status and its approval facts.
+- **Decision — IMPLEMENTED (M2).** Four further rules, all in hand-written SQL:
+  - **DB16 — status rules.** An RFI is inserted as DRAFT with version 0. Its status changes only along the §7 table. Every update increments `version` by exactly 1, so the optimistic `STALE_RFI` check can never be bypassed.
+  - **DB17 — status history** ([DEC-07](#dec-07--strip-classification-timing-d6)).
+  - **DB18 — status versus approval facts** (deferred to commit):
+    - APPROVED means one segment equal to the RFI's range, with no revocations;
+    - PARTLY_APPROVED means a partial segment, or a segment partly revoked, with something approved remaining;
+    - REVOKED means nothing approved remains;
+    - any other status means no segment.
+  - **DB19 — package invariants** (deferred to commit). I-Foundation and I-Stack (§11) are evaluated by SQL multirange functions that mirror `coverage.js` (`rt_effective_approved`, `rt_open_risk`, `rt_certified`, `rt_live_range`, `rt_package_invariant_breaches`). A transaction leaving live work on uncertified, unflagged ground, or certified work above uncertified work, is rolled back (RT007).
+- **Consequences.**
+  - Within a command the write order is free: the cross-row checks run at COMMIT.
+  - The database independently enforces the layer rule at submit and approve. The application still checks first, for the precise message (*"GSB not approved on 10+500 to 10+700"*).
+  - Custom SQLSTATEs are catalogued in ARCHITECTURE §16.
+- **Milestone.** M2.
+
+## DEC-23 — Lab test reference is a text field
+- **Context.** The M2 brief mentions "relevant lab-test references and other supporting records". §5 stores `revocation.lab_test_ref` as text; the brief and the architecture define no lab-test entity (results, files), and attachments are out of scope (§22).
+- **Decision — IMPLEMENTED (M2).** No `lab_test` table. A LAB_TEST revocation requires a non-blank `lab_test_ref` (DB8); a FLAG_RESOLUTION revocation instead requires its source flag.
+- **Milestone.** M2.
+
+## DEC-24 — Partial unique keys as exclusion constraints
+- **Context.** DB11, DB12 and the one-active-plan rule of DB14 are partial unique keys. Prisma 7 does not model partial indexes, so it reports them as drift.
+- **Decision — IMPLEMENTED (M2).** They are written as `EXCLUDE USING btree (col WITH =) WHERE (…)`, which PostgreSQL enforces exactly like a partial unique index (SQLSTATE 23P01 instead of 23505). Prisma ignores exclusion constraints, so `npm run db:drift` reports no difference, and the error mapper translates the constraint names.
+- **Milestone.** M2.
+
+## DEC-25 — Integration test databases
+- **Decision — IMPLEMENTED (M2).** `npm run test:integration` migrates a template database once per run with `prisma migrate deploy`, the same command used by Docker and CI. Each test file then works in its own clone (`CREATE DATABASE … TEMPLATE …`), dropped afterwards.
+- **Rationale.** Layers are frozen once an RFI exists (DB9), so tests cannot share one database. Cloning is fast, and every run proves the migrations build a database from scratch.
+- **Milestone.** M2.

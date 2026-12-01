@@ -74,6 +74,24 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Generate the Prisma client
+        run: npm run db:generate -w @roadtrack/api
+      - name: Create a fresh database for the migrate and seed checks
+        run: psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE roadtrack_ci'
+      - name: Apply migrations (prisma migrate deploy)
+        run: npm run db:migrate -w @roadtrack/api
+        env:
+          DATABASE_URL: postgresql://roadtrack:ci_only_password@localhost:5432/roadtrack_ci
+      - name: Schema drift check (fails when migrations and schema.prisma differ)
+        run: npm run db:drift -w @roadtrack/api
+        env:
+          DATABASE_URL: postgresql://roadtrack:ci_only_password@localhost:5432/roadtrack_ci
+      - name: Seed twice (second run must be a no-op)
+        env:
+          DATABASE_URL: postgresql://roadtrack:ci_only_password@localhost:5432/roadtrack_ci
+        run: |
+          npm run db:seed -w @roadtrack/api
+          npm run db:seed -w @roadtrack/api
       - run: npm run test:integration
 
   compose-smoke:
@@ -114,6 +132,47 @@ jobs:
             "SELECT rolname FROM pg_roles WHERE rolname = 'roadtrack_app'" | grep -qx roadtrack_app
           docker compose exec -T db psql -U roadtrack -d roadtrack -tAc \
             "SELECT datname FROM pg_database WHERE datname = 'roadtrack_test'" | grep -qx roadtrack_test
+
+      - name: The migrate job exited with code 0
+        run: |
+          docker compose ps -a migrate
+          test "$(docker compose ps -a --format '{{.State}} {{.ExitCode}}' migrate)" = "exited 0"
+
+      - name: Migrations applied and seed data present
+        run: |
+          q() { docker compose exec -T db psql -U roadtrack -d roadtrack -v ON_ERROR_STOP=1 -tAc "$1"; }
+          test "$(q "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL")" = "3"
+          test "$(q "SELECT count(*) FROM layer")" = "6"
+          test "$(q "SELECT count(*) FROM package")" = "2"
+          test "$(q "SELECT count(*) FROM rfi WHERE status = 'APPROVED'")" -gt 0
+
+      - name: Re-running the migrate job is idempotent
+        run: |
+          counts() {
+            docker compose exec -T db psql -U roadtrack -d roadtrack -v ON_ERROR_STOP=1 -tAc \
+              "SELECT (SELECT count(*) FROM company), (SELECT count(*) FROM app_user),
+                      (SELECT count(*) FROM project), (SELECT count(*) FROM package),
+                      (SELECT count(*) FROM layer), (SELECT count(*) FROM package_engineer),
+                      (SELECT count(*) FROM rfi), (SELECT count(*) FROM approval_segment),
+                      (SELECT count(*) FROM rfi_status_history), (SELECT count(*) FROM audit_log),
+                      (SELECT count(*) FROM _prisma_migrations)"
+          }
+          before="$(counts)"
+          docker compose run --rm migrate
+          after="$(counts)"
+          echo "before: $before"; echo "after:  $after"
+          test "$before" = "$after"
+
+      - name: The application role cannot modify the audit log
+        run: |
+          q() { docker compose exec -T db psql -U roadtrack -d roadtrack -v ON_ERROR_STOP=1 -tAc "$1"; }
+          test "$(q "SELECT has_table_privilege('roadtrack_app', 'audit_log', 'UPDATE')")" = "f"
+          if docker compose exec -T db psql -U roadtrack -d roadtrack -v ON_ERROR_STOP=1 \
+               -c "SET ROLE roadtrack_app; UPDATE audit_log SET reason = 'tampered'" 2> /tmp/upd.err; then
+            echo "roadtrack_app was able to UPDATE audit_log" >&2; exit 1
+          fi
+          cat /tmp/upd.err
+          grep -q 'permission denied for table audit_log' /tmp/upd.err
 
       - name: Logs on failure
         if: failure()

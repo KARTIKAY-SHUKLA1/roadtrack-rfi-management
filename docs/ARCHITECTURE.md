@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Status | Approved blueprint v3.1, updated after milestone M1 (2026-12-01) |
+| Status | Approved blueprint v3.1, updated after milestone M2 (2026-12-01) |
 | Scope | Web application: React SPA + Express API + PostgreSQL |
 | Source of truth for requirements | Rodic case-study PDF (not stored in this repository) |
 | Decisions made during implementation | [`DECISIONS.md`](DECISIONS.md) |
@@ -17,7 +17,7 @@ This document records **what** the system does, **why** it is built this way, an
 |---|---|
 | M0 foundation: monorepo, API and web skeletons, Docker Compose, CI | **implemented** |
 | M1 pure domain (§6–§12): chainage, intervals, enums and schemas (`packages/shared`); layers, state machine, rule pipeline, coverage, revisions, Variant B cascade, invariants and strip painting (`apps/api/src/domain`) | **implemented and tested**, coverage-gated in CI |
-| Database schema and SQL rules (§5, §13, §14) | **designed and validated** (§23), built in M2 |
+| M2 database (§5, §13, §14): Prisma schema, hand-written SQL migrations (constraints, triggers, grants), transaction helpers, error mapper, status history, migrate service and idempotent seed | **implemented and tested** against PostgreSQL 17 (integration suite in CI) |
 | Authentication, API, services, frontend features (§15, §16, §18) | **designed**, built in M3–M9 |
 
 Where a section describes planned behaviour, it says so. §24 lists every milestone with its status.
@@ -55,18 +55,18 @@ Today progress reports are typed up separately and never match the approvals. Ro
 |---|---|---|
 | Server-side state machine with role checks | §7, `domain/stateMachine.js` | domain done (M1); API in M4 |
 | Layer rule with the missing stretches named in the error | §9, `domain/rules/lowerLayerCertified.js` | domain done (M1) |
-| No overlapping open or approved RFIs on a layer | §9, `domain/rules/noOverlapOnLayer.js` + constraint DB1 | domain done (M1); database in M2 |
+| No overlapping open or approved RFIs on a layer | §9, `domain/rules/noOverlapOnLayer.js` + DB1, DB5, DB6 | domain done (M1); database done (M2) |
 | Partial approval splits the RFI | §8, `domain/revisions.js` | domain done (M1); API in M5 |
 | Revisions `/R1`, `/R2`, … | §8, `domain/revisions.js` | domain done (M1) |
 | Progress only from approvals, overlaps counted once | §10, `domain/coverage.js` | domain done (M1) |
 | Strip view (chainage × layers, coloured, clickable) | §10, `domain/paint.js` | painting done (M1); API and UI in M7/M9 |
 | Planned vs actual, days behind | §10 | M7 |
 | Stuck stretches (30 days / 48 hours) | §10, BR-41 | M7 |
-| Two engineers at once: exactly one succeeds | §13 | M2/M4 |
-| Audit trail (who, what, old, new, when) | §14 | M2/M4 |
+| Two engineers at once: exactly one succeeds | §13 | locking and helpers done (M2); commands in M4 |
+| Audit trail (who, what, old, new, when) | §14 | tables, immutability and `writeAudit` done (M2); every command writes it from M4 |
 | Tests for chainage logic and state machine | §17 | done (M1) |
 | **Variant B**: revoke, flag upper layers, drop progress | §11, §12, `domain/cascade.js`, `domain/invariants.js` | domain done (M1); API in M6 |
-| One-command start with sample data | §19 | start done (M0); sample data in M2 |
+| One-command start with sample data | §19 | done: `migrate` service + idempotent seed (M2) |
 
 **Panel acceptance scenario** (to be automated as an end-to-end API test in M4/M5; steps 1–3 already pass as domain tests):
 1. GSB is approved on `10+000–10+500` and `10+700–11+000`.
@@ -98,7 +98,8 @@ API layers:
 ### Repository layout (npm workspaces)
 
 ```
-apps/api         Express API (M0 skeleton), pure domain logic (M1); Prisma from M2
+apps/api         Express API (M0 skeleton), pure domain logic (M1), database layer (M2):
+                 prisma/ (schema + migrations), src/db/ (client, transactions, errors, audit, seed)
 apps/web         React + Vite + Tailwind SPA (M0 shell)
 packages/shared  Shared by both: chainage, interval maths, enums, Zod schemas, constants
 docs/            This document and DECISIONS.md
@@ -148,64 +149,88 @@ Every function is pure: inputs in, frozen results out, no database, clock or HTT
 
 ## 5. Data model
 
-> **Status: designed and validated (§23); built in M2.** No schema exists in the repository yet. The M1 domain shapes in `apps/api/src/domain/types.js` mirror these tables (camelCase fields, timestamps as epoch milliseconds), so M2 maps rows onto them directly.
+> **Status: implemented (M2).**
+> - **Tables:** `apps/api/prisma/migrations/20261201000000_init/migration.sql`.
+> - **Functions and triggers:** `…000100_integrity`.
+> - **Grants:** `…000200_grants`.
+> - **Prisma mirror:** `apps/api/prisma/schema.prisma`.
+>
+> Every rule below is proven by the PostgreSQL 17 integration suite in `apps/api/test/integration/db/`. The M1 domain shapes in `apps/api/src/domain/types.js` map onto these rows (camelCase fields, timestamps as epoch milliseconds).
 
 **Conventions:**
-- Chainage is stored in **integer metres**. Ranges are **half-open** `[start, end)`.
-- Timestamps are `timestamptz`, stored in UTC and displayed in IST.
-- Reference data (company, package, layer) uses integer identity keys. Everything else uses UUIDs.
+- Chainage is stored in **integer metres**. Ranges are **half-open** `[start, end)`; each range table has a generated `int4range` column `chainage` for exclusion constraints.
+- Timestamps are `timestamptz(3)` (millisecond precision, the domain's unit), stored in UTC and displayed in IST. Every Prisma connection pins its session to UTC (`createPrisma`).
+- Reference data (company, project, package, layer) uses integer identity keys. Everything else uses UUIDs; audit and history rows use bigint identities.
 - All foreign keys are `ON DELETE RESTRICT ON UPDATE NO ACTION`. History can never be deleted by a cascade.
 
 ### Tables
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `company` | id, name, kind (CONTRACTOR / CLIENT) | |
-| `user` | id, email, password_hash, name, role, company_id?, is_active, token_version, created_at | role ∈ CONTRACTOR, ENGINEER, PROJECT_MANAGER, ADMIN |
-| `package` | id, code, name, start_m = 0, end_m = 20000, contractor_company_id | admin API enforces exactly 0–20000 |
-| `package_engineer` | package_id, user_id | engineers allowed to act on a package |
+| `company` | id, name, kind (CONTRACTOR / CLIENT) | kind is immutable |
+| `app_user` | id, email, password_hash, name, role, company_id?, is_active, token_version, created_at | `user` is reserved in PostgreSQL ([DEC-20](DECISIONS.md#dec-20--app_user-instead-of-user)); role ∈ CONTRACTOR, ENGINEER, PROJECT_MANAGER, ADMIN; a contractor belongs to a CONTRACTOR company; e-mail stored lower-case |
+| `project` | id, code, name | groups packages ([DEC-21](DECISIONS.md#dec-21--project-table)) |
+| `package` | id, project_id, code, name, start_m = 0, end_m = 20000, contractor_company_id | bounds fixed by CHECK (BR-02); contractor company must be CONTRACTOR |
+| `package_engineer` | package_id, user_id | engineers allowed to act on a package (role ENGINEER only) |
 | `layer` | id, code, name, sequence | global order; frozen once any RFI exists |
-| `rfi_counter` | package_id, layer_id, next_serial | race-free serial allocation (`UPDATE … RETURNING`) |
-| `rfi` | id, package_id, layer_id, serial, revision, parent_rfi_id, root_rfi_id, origin, origin_revocation_id, start_m, end_m, **chainage (generated int4range)**, status, description, created_by, submitted_at, scheduled_for, scheduled_by, inspected_at, inspected_by, inspection_notes, decided_at, decided_by, decision_reason, version, created_at, updated_at | number `PKG-1/GSB/0042/R1` is derived |
+| `rfi_counter` | package_id, layer_id, next_serial | race-free serial allocation (`UPDATE … RETURNING` under the package lock) |
+| `rfi` | id, package_id, layer_id, serial, revision, parent_rfi_id, root_rfi_id, origin, origin_revocation_id, start_m, end_m, **chainage (generated int4range)**, status, description, created_by, submitted_at, scheduled_for, scheduled_by, inspected_at, inspected_by, inspection_notes, decided_at, decided_by, decision_reason, version, created_at, updated_at | number `PKG-1/GSB/0042/R1` is derived; CHECKs require the columns each status needs (§7 guards) |
 | `approval_segment` | id, rfi_id, package_id, layer_id, start_m, end_m, chainage, approved_by, approved_at | append-only fact |
-| `revocation` | id, approval_segment_id, operation_id, package_id, layer_id, start_m, end_m, chainage, source (LAB_TEST / FLAG_RESOLUTION), source_flag_id?, reason, lab_test_ref?, revoked_by, revoked_at | append-only fact |
-| `risk_flag` | id, rfi_id, revocation_id, package_id, layer_id, start_m, end_m, raised_at, resolved_at?, resolved_by?, resolution?, resolution_note?, resolution_revocation_id? | resolution columns are write-once |
-| `plan` | id, package_id, version, uploaded_by, uploaded_at, is_active | one active plan per package |
-| `plan_entry` | plan_id, layer_id, month, planned_m | monthly increments |
-| `audit_log` | id, entity_type, entity_id, action, actor_id, actor_role, old_value (jsonb), new_value (jsonb), reason, request_id, created_at | append-only |
+| `revocation` | id, approval_segment_id, operation_id, package_id, layer_id, start_m, end_m, chainage, source (LAB_TEST / FLAG_RESOLUTION), source_flag_id?, reason, lab_test_ref?, revoked_by, revoked_at | append-only fact; `operation_id` groups the pieces of one command (DEC-12); lab reference is text ([DEC-23](DECISIONS.md#dec-23--lab-test-reference-is-a-text-field)) |
+| `risk_flag` | id, rfi_id, revocation_id, package_id, layer_id, start_m, end_m, chainage, raised_at, resolved_at?, resolved_by?, resolution?, resolution_note?, resolution_revocation_id? | **one row per contiguous piece** ([DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags)); resolution columns are write-once |
+| `rfi_status_history` | id, rfi_id, package_id, from_status?, to_status, changed_at, changed_by, request_id? | append-only; written by trigger ([DEC-07](DECISIONS.md#dec-07--strip-classification-timing-d6)) |
+| `plan` | id, package_id, version, uploaded_by, uploaded_at, is_active | one active plan per package; only `is_active` true → false may change |
+| `plan_entry` | plan_id, layer_id, month (first day), planned_m | append-only, monthly increments |
+| `audit_log` | id, entity_type, entity_id, action, actor_id?, actor_role?, old_value (jsonb), new_value (jsonb), reason, request_id, created_at | append-only |
 
 `rfi.origin` ∈ `NEW`, `REJECTION_REVISION`, `PARTIAL_LEFTOVER`, `REVOCATION_REWORK`.
 `risk_flag.resolution` ∈ `CLEARED`, `REVOKED`, `SUPERSEDED`.
 
-**Progress is never stored.** It is always derived from the fact tables (§10). The client's original problem was reports that never matched approvals. A stored progress figure can drift; a derived one cannot.
+**Progress is never stored.** It is always derived from the fact tables (§10). The client's original problem was reports that never matched approvals. A stored progress figure can drift; a derived one cannot. The same formulas exist in SQL (`rt_effective_approved`, `rt_open_risk`, `rt_certified`, all with an optional as-of time), cross-checked against `coverage.js`.
 
 ### Database-enforced rules
 
-| ID | Mechanism | Rule |
-|---|---|---|
-| DB1 | `EXCLUDE USING gist (package_id =, layer_id =, chainage &&) WHERE status IN (SUBMITTED, SCHEDULED, INSPECTED)` | open RFIs on one layer never overlap |
-| DB2 | `EXCLUDE USING gist (approval_segment_id =, chainage &&)` on `revocation` | no metre of an approval is revoked twice |
-| DB3 | containment triggers | revocation ⊆ its segment; segment ⊆ its RFI; RFI ⊆ package; child revision ⊆ parent, and its root = the parent's root |
-| DB4 | `UNIQUE (approval_segment.rfi_id)` | one approval decision per RFI |
-| DB5 | multirange trigger on `approval_segment` insert | backstop: a new approval never overlaps effective approved coverage |
-| DB6 | multirange trigger on `rfi` becoming SUBMITTED | backstop: an open RFI never overlaps effective approved coverage |
-| DB7 | `rt_assert_package_lock()` trigger on rfi, approval_segment, revocation, risk_flag | writes are refused unless the transaction holds the package advisory lock |
-| DB8 | CHECK constraints | `0 ≤ start < end`; resolution columns consistent; CLEARED requires a note; REVOKED requires `resolution_revocation_id`; LAB_TEST requires `lab_test_ref` |
-| DB9 | immutability triggers | audit_log, approval_segment and revocation refuse UPDATE, DELETE and TRUNCATE; rfi and risk_flag refuse DELETE; flag resolution is write-once; RFI identity (package, layer, serial, revision, parent, root, origin, origin_revocation_id) never changes; RFI range is frozen after DRAFT |
-| DB10 | `EXCLUDE USING gist (parent_rfi_id =, chainage &&) WHERE parent_rfi_id IS NOT NULL` | sibling revisions are always disjoint |
-| DB11 | `UNIQUE (parent_rfi_id) WHERE origin = 'REJECTION_REVISION'` | one revision per rejection |
-| DB12 | `UNIQUE (origin_revocation_id) WHERE origin = 'REVOCATION_REWORK'` | one rework draft per revocation |
-| DB13 | CHECK constraints | `(parent_rfi_id IS NULL) = (origin = 'NEW')`; `(origin = 'REVOCATION_REWORK') = (origin_revocation_id IS NOT NULL)`; roots satisfy `root_rfi_id = id` |
-| DB14 | `UNIQUE (package_id, layer_id, serial, revision)`, `UNIQUE (rfi_id, revocation_id)` on risk_flag, partial unique active plan | identity and uniqueness. **OPEN for M2:** the risk-flag key conflicts with flags made of several pieces; see [DECISIONS.md, DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags) |
-| DB15 | grants | the application role has only INSERT/SELECT on audit_log, approval_segment and revocation |
+Custom errors use SQLSTATEs `RT001`–`RT013` (catalogue in §16). Test files are in `apps/api/test/integration/db/`.
+
+| ID | Mechanism | Rule | Tests |
+|---|---|---|---|
+| DB1 | exclusion `rfi_open_no_overlap` (`package_id =, layer_id =, chainage &&`) WHERE status IN (SUBMITTED, SCHEDULED, INSPECTED) | open RFIs on one layer never overlap | `constraints.rfi`, `concurrency` |
+| DB2 | exclusion `revocation_no_double` (`approval_segment_id =, chainage &&`) | no metre of an approval is revoked twice | `constraints.revocations`, `grants` |
+| DB3 | triggers `rt_30_shape*` (RT004 containment, RT005 relationships) | RFI ⊆ package; child ⊆ parent with the same package, layer, serial and root, revision = tree max + 1; origin rules (rejection revision of a REJECTED parent, leftovers disjoint from the parent's approval, rework ⊆ its revocation of the parent); segment ⊆ RFI; revocation ⊆ segment and not earlier than it; flag ⊆ revocation ∩ live range of a live RFI on a layer above; approvers, revokers and resolvers are engineers assigned to the package; contractor users and packages belong to CONTRACTOR companies | `constraints.revisions`, `.approvals`, `.revocations`, `.flags`, `.reference` |
+| DB4 | unique `approval_segment_rfi_id_key` | one approval decision per RFI | `constraints.approvals` |
+| DB5 | trigger `rt_40_no_overlap` on approval_segment (RT002) | a new approval never overlaps effective approved coverage (at-risk metres included, revoked metres free) | `constraints.approvals` |
+| DB6 | trigger `rt_40_submit_overlap` on rfi (RT003) | an RFI becoming SUBMITTED never overlaps effective approved coverage | `constraints.rfi`, `concurrency` |
+| DB7 | trigger `rt_00_lock` → `rt_assert_package_lock()` (RT001) on rfi, approval_segment, revocation, risk_flag, rfi_counter | writes are refused unless the transaction holds the package advisory lock | `constraints.rfi`, `.flags`, `transactions` |
+| DB8 | CHECK constraints | `0 ≤ start < end`; status-dependent columns; REJECTED needs a reason; resolution columns consistent; CLEARED requires a note; REVOKED requires `resolution_revocation_id`; LAB_TEST requires `lab_test_ref`, FLAG_RESOLUTION its source flag | all `constraints.*` |
+| DB9 | triggers `rt_10_*` (RT010–RT013) | audit_log, approval_segment, revocation, rfi_status_history and plan_entry refuse UPDATE, DELETE and TRUNCATE; rfi and risk_flag refuse DELETE and TRUNCATE; flag facts immutable and resolution write-once; RFI identity never changes; RFI range frozen after DRAFT; layer order frozen once RFIs exist; company kind immutable | `constraints.immutability`, `.flags`, `.reference` |
+| DB10 | exclusion `rfi_siblings_disjoint` (`parent_rfi_id =, chainage &&`) | sibling revisions are always disjoint | `constraints.revisions` |
+| DB11 | exclusion `rfi_one_revision_per_rejection` (btree, WHERE origin = REJECTION_REVISION) | one revision per rejection | `constraints.revisions` |
+| DB12 | exclusion `rfi_one_rework_per_revocation` (btree, WHERE origin = REVOCATION_REWORK) | one rework draft per revocation | `constraints.revisions` |
+| DB13 | CHECK constraints | `(parent_rfi_id IS NULL) = (origin = 'NEW')`; `(revision = 0) = (origin = 'NEW')`; `(origin = 'REVOCATION_REWORK') = (origin_revocation_id IS NOT NULL)`; roots satisfy `root_rfi_id = id` | `constraints.revisions` |
+| DB14 | `rfi_number_key (package_id, layer_id, serial, revision)`; `risk_flag_pieces_disjoint`; exclusion `plan_one_active`; unique codes | identity and uniqueness; flag pieces of one (RFI, revocation) neither overlap nor touch (DEC-11) | `constraints.rfi`, `.flags`, `.reference` |
+| DB15 | grants (migration 3) | the application role `roadtrack_app` has only SELECT/INSERT on audit_log, approval_segment, revocation, rfi_status_history and plan_entry; no DELETE except on package_engineer; no TRUNCATE | `grants` |
+| DB16 | trigger `rt_20_status` (RT006) | an RFI is inserted as DRAFT v0; status changes only along §7; every update sets `version = OLD.version + 1` | `constraints.rfi` |
+| DB17 | triggers `rt_50_history_*` (RT008, RT005) | every insert and status change writes `rfi_status_history` with the command clock and actor; missing context or a clock going backwards is refused | `constraints.history`, `transactions` |
+| DB18 | deferred constraint trigger `rt_90_approval_state` (RT009, at COMMIT) | APPROVED ⇔ full segment, no revocations; PARTLY_APPROVED ⇔ partial or partly revoked, something left; REVOKED ⇔ nothing left; other statuses have no segment | `constraints.approvals`, `.revocations`, `transactions` |
+| DB19 | deferred constraint trigger `rt_95_invariants` → `rt_package_invariant_breaches()` (RT007, at COMMIT) | I-Foundation and I-Stack (§11) hold for the package after every transaction | `constraints.invariants`, `crosscheck.*` |
+
+DB16–DB19 go beyond the blueprint ([DEC-22](DECISIONS.md#dec-22--database-backstops-beyond-db1db15)). Because DB18 and DB19 run at commit, the writes inside one command may come in any order. The insert-time rules (DB3) do impose an order:
+- PARTLY_APPROVED parent and its segment before its leftovers;
+- REJECTED parent before its revision;
+- revocation before its rework;
+- for a flag-resolution revocation, all pieces while the source flag is still open, then the flag's resolution;
+- a flag while its RFI's live range still contains it.
+
+**What stays at application level** (checked first, with precise messages): role and scope of the acting user (§7, §15), the own-layer `notAtRisk` approval guard (§9), the CLEARED guard `checkClearFlag` (§11; it is stricter than DB19, which accepts a clear when another open flag of the same RFI still covers the metres), "proper sub-range" and "exactly X ∩ live range" planning (§8, §11, the database only checks containment, and DB19 catches a missing flag), automatic superseding (a stale open flag only understates certified progress), and the optimistic `version` comparison that yields `STALE_RFI`.
 
 **Why some rules exist in both the application and the database:** the application check runs first and returns a precise message (*"GSB not approved on 10+500 to 10+700"*). The database check guarantees the invariant even if application code has a bug. Both are tested.
 
 ### Prisma representation
-- `int4range` columns are declared as `Unsupported("int4range")? @default(dbgenerated())`. Exclusion constraints, triggers, functions and `btree_gist` live in hand-written SQL migrations. Prisma does not manage them and reports **zero drift** (verified).
+- `int4range` columns are declared as `Unsupported("int4range")? @default(dbgenerated())`. Exclusion constraints, CHECK constraints, triggers, functions, grants and `btree_gist` live in hand-written SQL migrations, and `npm run db:drift` (`prisma migrate diff --from-config-datasource --to-schema … --exit-code`) reports **zero drift**; CI runs it.
+- Partial unique keys (DB11, DB12, one active plan) are written as `EXCLUDE USING btree (… WITH =) WHERE …`, which Prisma ignores, instead of partial indexes, which Prisma would report as drift ([DEC-24](DECISIONS.md#dec-24--partial-unique-keys-as-exclusion-constraints)).
 - The `extensions = [...]` datasource property is still a preview feature in Prisma 7, so the extension is declared in SQL only.
-- Every relation declares `onDelete: Restrict, onUpdate: NoAction` to match the SQL. Prisma's default `ON UPDATE CASCADE` would otherwise show as drift.
-- The `prisma-client-js` generator is used because the newer `prisma-client` generator emits TypeScript only, and this project is JavaScript.
+- Every relation declares `onDelete: Restrict, onUpdate: NoAction` to match the SQL.
+- The `prisma-client-js` generator writes a JavaScript client to `apps/api/generated/prisma` (git-ignored; created by `npm run db:generate`).
 
 ---
 
@@ -404,7 +429,7 @@ The facts passed in must belong to **one package**; the layer is selected by `la
 `paintStrip({ pkg, layers, asOf, segments, revocations, flags, rfis })` returns one row per layer, bottom layer first. Each row covers exactly `[pkg.startM, pkg.endM)` with chainage-ordered, gap-free, non-overlapping half-open segments. Touching segments always differ in colour. `paintRanges(extent, rangesByStatus)` is the generic priority painter underneath.
 
 **Priority, highest first (`STRIP_PRIORITY`):** **REVOKED > AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED.**
-The specification (BR-43) puts REVOKED and AT_RISK in one tier without ordering them. Placing REVOKED first is an implementation decision of M1.10 ([DEC-09](DECISIONS.md#dec-09--strip-priority-revoked-before-at_risk)).
+The specification (BR-43) puts REVOKED and AT_RISK in one tier without ordering them. Placing REVOKED first (a revocation is definitive, a flag provisional) was implemented in M1.10 and confirmed by the project owner ([DEC-09](DECISIONS.md#dec-09--strip-priority-revoked-before-at_risk)).
 
 | Colour | A metre of layer L has it when… |
 |---|---|
@@ -417,7 +442,7 @@ The specification (BR-43) puts REVOKED and AT_RISK in one tier without ordering 
 
 A metre takes the first colour in the priority that applies.
 
-**Limitation (OPEN):** REVOKED, AT_RISK and APPROVED come from timestamped facts and are exact for any past T. UNDER_INSPECTION and REJECTED use the **RFI statuses the caller supplies**, because the domain has no status history yet. A fully accurate past-date replay needs status history from the audit log ([DEC-07](DECISIONS.md#dec-07--strip-classification-timing-d6)).
+**Limitation (OPEN):** REVOKED, AT_RISK and APPROVED come from timestamped facts and are exact for any past T. UNDER_INSPECTION and REJECTED use the **RFI statuses the caller supplies**. Since M2 the database records every status change in `rfi_status_history` (DB17), so M7/M9 can supply the statuses as of T for an exact past-date replay ([DEC-07](DECISIONS.md#dec-07--strip-classification-timing-d6)).
 
 - Clicking a stretch calls `GET /packages/:id/rfis?layer=&from=&to=` (M7).
 - A date picker replays history using the as-of functions (M9).
@@ -466,7 +491,7 @@ Drafts get no flags, because they are re-checked at submit. They **are** listed 
 
 **Refusals:** X must be a valid range inside the RFI's approval segment (`INVALID_RANGE` or `VALIDATION`). Metres that are already revoked give `ALREADY_REVOKED`, e.g. *"GSB already revoked on 10+250 to 10+300"*. A flag-resolution revocation must lie inside its open source flag.
 
-**One flag per piece:** an approved RFI whose approval already has a revoked hole inside X yields two flags for the same (RFI, revocation). This conflicts with the planned DB14 key ([DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags), OPEN for M2).
+**One flag per piece:** an approved RFI whose approval already has a revoked hole inside X yields two flags for the same (RFI, revocation). The database stores exactly that: one `risk_flag` row per contiguous piece, with pieces of one (RFI, revocation) never overlapping or touching ([DEC-11](DECISIONS.md#dec-11--db14-risk-flag-uniqueness-versus-multi-piece-flags), resolved in M2).
 
 ### Ending a flag
 
@@ -541,19 +566,33 @@ Resolving a flag later never changes earlier answers. The same function powers t
 
 ## 13. Transactions and concurrency
 
-> **Status: designed and validated (§23); built in M2 (helpers) and M4+ (commands).**
+> **Status: helpers implemented (M2)** in `apps/api/src/db/transactions.js`, with `client.js`, `errors.js` and `audit.js`. Commands that use them arrive in M4+.
 
-Every write to RFI or coverage data goes through **`runPackageCommand(packageId, actor, fn)`**:
+Every write to RFI or coverage data goes through **`runPackageCommand(prisma, { packageId, actor, now, requestId }, fn)`**:
 
 ```
 BEGIN (READ COMMITTED)
   SET LOCAL lock_timeout = '5s'
+  set_config('roadtrack.actor_id' | 'roadtrack.command_at' | 'roadtrack.request_id', …, true)
   SELECT pg_advisory_xact_lock_shared(0, 0)     -- config lock (shared)
   SELECT pg_advisory_xact_lock(1, packageId)    -- package lock (exclusive)
-  SELECT … FROM rfi WHERE id = $1 FOR UPDATE    -- re-read under lock; compare version
-  domain checks → writes → audit → version + 1
-COMMIT
+  fn(tx):  (M4+) SELECT … FROM rfi WHERE id = $1 FOR UPDATE; compare version
+           domain checks → writes → audit (writeAudit) → version + 1
+COMMIT    -- deferred checks DB18 and DB19 run here
 ```
+
+There are three helpers, each used for one kind of access:
+
+| Helper | Use for | Transaction |
+|---|---|---|
+| `runPackageCommand` | every write to one package's RFIs, facts, flags or counters | READ COMMITTED; config lock shared, package lock exclusive; command context set |
+| `runSnapshotRead` | dashboards and read models that read several fact tables (progress, strip, planned vs actual, stuck, impact preview) | REPEATABLE READ, `SET TRANSACTION READ ONLY` as the first statement: all queries see one snapshot, take no locks, never block a command |
+| `runConfigCommand` | admin changes to layers, packages and assignments | READ COMMITTED; config lock **exclusive**: waits for running commands and blocks new ones |
+
+- **Command context.** `roadtrack.actor_id`, `roadtrack.command_at` (the command clock, ISO-8601) and `roadtrack.request_id` are transaction-local settings. The status-history trigger reads them (DB17); a status change without them is refused (RT008).
+- **Errors.** Every error, whether from `fn` or from COMMIT, goes through `mapDbError` (§16), and the transaction is rolled back. Nesting is refused: it could take a second package lock and break the lock order.
+- **Limits.** `maxWait` 5 s for a pooled connection; an interactive-transaction `timeout` of 30 s, covering two lock waits plus the work.
+- **UTC.** `createPrisma` pins every session to UTC. Prisma's pg adapter sends DateTimes without an offset, and a server in another time zone would otherwise store shifted instants.
 
 | Design point | Reason |
 |---|---|
@@ -573,13 +612,23 @@ Operations that take the package lock: create/edit draft, submit, schedule, insp
 - `pg_advisory_xact_lock` returns `void`, which Prisma 7's pg adapter cannot deserialize through `$queryRaw`. Lock calls use `$executeRaw`.
 - Two-key advisory locks appear in `pg_locks` as `classid = k1, objid = k2, objsubid = 2`. The DB7 trigger relies on this.
 
+**Proven by the integration suite** (`transactions.test.js`, `concurrency.test.js`, real PostgreSQL, no fixed sleeps; waiting is detected by polling `pg_locks` for the ungranted lock):
+- Two commands on one package run strictly one after the other; commands on different packages do not block each other.
+- A lock wait over 5 s becomes 503 `BUSY_RETRY` (SQLSTATE 55P03), and nothing is written.
+- Two overlapping submissions racing on one layer: exactly one succeeds. The other gets 409 `OVERLAP` from DB1, or from DB6 when the first was an approval.
+- A failure inside `fn` or at COMMIT (a deferred check) leaves no partial rows, no audit rows and no history rows.
+- A snapshot read keeps seeing its first snapshot while another transaction commits.
+- A config command and package commands exclude each other.
+- A write outside a command is refused by DB7.
+
 ---
 
 ## 14. Immutable audit history
 
-> **Status: designed; built in M2 (tables and triggers) and M4 (audit writes).**
+> **Status: tables, immutability triggers, grants and the `writeAudit` helper implemented (M2); every command writes audit rows from M4.**
 
-- Audit rows are written by the application **inside the same transaction** as the change, through one helper. The application knows the actor, role, reason and request ID; a database trigger would see only rows.
+- Audit rows are written by the application **inside the same transaction** as the change, through one helper (`writeAudit(tx, { entityType, entityId, action, actor, oldValue, newValue, reason, requestId, at })`). The application knows the actor, role, reason and request ID; a database trigger would see only rows.
+- RFI status transitions are additionally recorded **by the database** in `rfi_status_history` (DB17), so the past status of every RFI can be rebuilt for as-of strip views (DEC-07).
 - Immutability is enforced **by the database**: a trigger rejects UPDATE, DELETE and TRUNCATE, and the application role has INSERT/SELECT only.
 - The domain facts (`approval_segment`, `revocation`, RFI revisions) are append-only too, so history is built into the data model, not only into the log.
 
@@ -638,10 +687,26 @@ Every command body carries `expectedVersion`. Error format: `{ "error": { "code"
 
 All codes are defined in `ERROR_CODES` (`packages/shared/src/enums.js`). The domain raises some codes that the table above doesn't place yet: `INVALID_CHAINAGE`, `INVALID_RANGE`, `RANGE_OUTSIDE_PACKAGE`, `REASON_REQUIRED` and `LAB_REF_REQUIRED`. Their HTTP status, and the code names for 401 and 415, are decided in M3/M4 ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). Domain errors carry no HTTP status; the mapping lives in the API layer.
 
-Database errors reach the application as Prisma `P2039`, with the SQLSTATE at `e.meta.driverAdapterError.cause.originalCode`:
-- `RT002`, `RT003` and `23P01` map to 409.
-- `55P03` maps to 503.
-- `RT001` and `RT01x` map to 500 and are logged, because they signal a programming error.
+**Database errors** (`apps/api/src/db/errors.js`, `mapDbError`).
+
+Where the SQLSTATE comes from:
+- Prisma model queries raise P2002, P2003, P2034 or P2039; raw SQL raises P2010. In all of these the SQLSTATE is at `e.meta.driverAdapterError.cause.originalCode`.
+- Failures at COMMIT (the deferred checks) arrive as a bare `DriverAdapterError`, with the SQLSTATE at `e.cause.originalCode`.
+- Exclusion and check violations carry no constraint field, so the constraint name is read from the PostgreSQL message.
+
+| SQLSTATE | Meaning | Maps to |
+|---|---|---|
+| 55P03, 40001, 40P01, Prisma P2028 | lock timeout, serialization failure, deadlock, transaction wait or timeout | 503 BUSY_RETRY |
+| RT002 (DB5), RT003 (DB6), 23P01 on `rfi_open_no_overlap` and other exclusions | overlap with approved coverage or open RFIs | 409 OVERLAP |
+| 23P01 on `revocation_no_double` (DB2) | concurrent double revocation | 409 ALREADY_REVOKED |
+| 23P01 on `rfi_one_revision_per_rejection` / `rfi_one_rework_per_revocation`, 23505 on `approval_segment_rfi_id_key` | a second revision, rework or approval | 409 INVALID_TRANSITION |
+| RT001 lock not held, RT004 containment, RT005 relationship, RT006 status rule, RT007 invariant at commit, RT008 missing command context, RT009 status vs facts, RT010 append-only, RT011 flag write-once, RT012 RFI identity or frozen range, RT013 frozen layer order or company kind; any other database error | a programming error: the application checks first | 500 INTERNAL (generic message, original kept as `cause` for the log) |
+
+Non-database errors are returned unchanged.
+
+`ALREADY_REVOKED` is 422 when the application's own check (`revocationImpact`) refuses a request. The 409 above only arises when two revocations race and the database backstop decides.
+
+Other unique violations (for example a duplicate e-mail) are 500 until the M3 admin API checks them first ([DEC-15](DECISIONS.md#dec-15--http-status-for-domain-codes)). A reversed range (start > end) fails with SQLSTATE 22000 when the generated `int4range` column is computed, before any CHECK; requests are validated by Zod before reaching the database.
 
 ---
 
@@ -661,19 +726,29 @@ The table is the full plan. Domain-level unit and property tests exist today (se
 
 Integration tests run against PostgreSQL 17 in GitHub Actions. Locally they run only when a database URL is explicitly configured, and are skipped otherwise.
 
-### What exists today (M0 and M1)
+### What exists today (M0–M2)
 - **Unit tests** for every shared and domain module, **table-driven** where the input space is enumerable (the state machine is tested for every status × action × actor).
 - **Property tests** (fast-check) compare results with independent per-metre models: interval algebra, certified coverage, the layer, overlap and risk rules, strip colours, and partial splits. A Variant B simulation runs random histories of approvals, revocations, clears and rejections through the real rules and planners, checking every invariant after every step.
 - **Worked examples as tests:** the §11 cascade (T1–T14), the §12 as-of table and the panel steps 1–3, all at domain level.
-- **API:** app-level tests (health, errors, headers) and one integration test of `/api/v1/health` against PostgreSQL.
-- **Web:** shell rendering tests.
+- **API:** app-level tests (health, errors, headers); unit tests of the database error mapper and helper input validation (`test/unit/db`, no database needed).
+- **Database (M2), against real PostgreSQL 17** (`test/integration/db`):
+  - **backstop suite `constraints.*` and `grants`:** every rule DB1–DB19, each with an accepted and a refused case asserting the exact SQLSTATE and constraint;
+  - **`transactions` and `concurrency`:** the §13 helpers, races and the lock timeout;
+  - **`seed`:** run twice, with identical tables afterwards;
+  - **`crosscheck.*`:** the §11 worked cascade replayed in PostgreSQL, plus a randomized property comparing SQL coverage and invariants with `coverage.js` / `invariants.js` and checking that the database refuses exactly the writes the domain considers invalid.
+- **Integration harness:** `npm run test:integration` migrates a template database once per run with `prisma migrate deploy` (the Docker and CI path) and gives each test file its own clone ([DEC-25](DECISIONS.md#dec-25--integration-test-databases)).
+- **Web:** shell rendering tests, plus a guard that the running jsdom is the pinned version (DEC-19).
 
 ### Commands
 | Command | Runs |
 |---|---|
 | `npm test` | unit tests of every workspace (shared, api, web); no coverage |
 | `npm run test:coverage` | unit tests of shared and api **with the coverage gate** (fails below the thresholds) |
-| `npm run test:integration` | API integration tests; runs only when `TEST_DATABASE_URL` is set (CI sets it and requires it) |
+| `npm run test:integration` | API and database integration tests; runs only when `TEST_DATABASE_URL` is set (a role that may create databases; CI sets it and requires it) |
+| `npm run db:migrate -w @roadtrack/api` | `prisma migrate deploy` with `DATABASE_URL` (schema owner) |
+| `npm run db:drift -w @roadtrack/api` | fails if the migrated database and `schema.prisma` differ |
+| `npm run db:seed -w @roadtrack/api` | idempotent development seed (`SEED_DATABASE_URL`, else `DATABASE_URL`); refuses `NODE_ENV=production` |
+| `npm run db:generate -w @roadtrack/api` | generates the Prisma client (needed before running the API or integration tests) |
 | `npm run build` | production build of the web app |
 | `npm run lint` / `npm run format:check` | ESLint / Prettier |
 | `npm run check` | lint + format check + `npm test` + build (the local pre-push check) |
@@ -712,8 +787,10 @@ The two uncovered API branches are the final "equal ids" fallbacks of two order 
 ```
 docker compose up --build
   db       postgres:17.12-alpine3.24 · named volume · healthcheck (pg_isready)
-  migrate  one-shot: prisma migrate deploy + idempotent seed        (added in M2)
-  api      node:22.23.5-alpine3.24 · non-root · healthcheck GET /api/v1/health
+  migrate  one-shot (Dockerfile target "migrate"): prisma migrate deploy as the schema owner,
+           then the idempotent seed as roadtrack_app; waits for db healthy        (M2)
+  api      node:22.23.5-alpine3.24 (target "runtime") · non-root · production deps + generated client
+           · starts only after migrate exits 0 · healthcheck GET /api/v1/health
   web      multi-stage Vite build → nginx:1.30.8-alpine3.24 · serves the SPA · proxies /api → api
 ```
 
@@ -723,7 +800,15 @@ Images are pinned by tag **and** digest in `docker-compose.yml` and the Dockerfi
 - `docker/postgres/initdb` creates the least-privilege application role and the test database on first initialisation. Reset with `docker compose down -v`.
 - Containers run with `TZ=UTC`, and IST is applied only for display.
 - Compose provides **development-only** defaults so one command works. Production requires real secrets and fails fast without them.
-- The seed (M2) writes through the same service layer as the API: it takes the package lock, writes audit rows and is idempotent.
+- **A failed migration or seed stops the stack:** `api` depends on `migrate` with `condition: service_completed_successfully`, so `docker compose up --wait` fails instead of starting on a half-built database.
+- The seed (`apps/api/src/db/seed.js`, data in `seedData.js`) writes through the same helpers as the API:
+  - reference data under `runConfigCommand`; RFI steps under `runPackageCommand`;
+  - an audit row for every change, and status history from the trigger.
+- **Seed contents.** Idempotent by natural keys, with deterministic contents and timestamps:
+  - fictional companies, one project, PKG-1 and PKG-2, the six layers;
+  - seven users: admin, project manager, three engineers and two contractors (`…@roadtrack.local`), with engineer assignments;
+  - the panel baseline on PKG-1: Embankment and Subgrade approved on 10+000–11+000, GSB approved on 10+000–10+500 and 10+700–11+000.
+- **Seed passwords** are bcrypt (cost 12) of `SEED_USER_PASSWORD` (development default `roadtrack-dev-only`). The seed refuses to run with `NODE_ENV=production`.
 - `.gitattributes` forces LF so shell scripts work in Linux containers from a Windows checkout.
 
 ---
@@ -746,10 +831,10 @@ Never committed: `.env` files, secrets, the assignment PDF, coverage reports and
 | Job | What it does |
 |---|---|
 | **Lint, format, unit tests and build** | `npm ci` → lint → format check → **`npm run test:coverage`** (shared and api unit tests with the coverage gate) → web unit tests → upload of the coverage reports as the `domain-coverage` artifact (also on failure, kept 14 days) → web build |
-| **API integration tests (PostgreSQL 17)** | runs `npm run test:integration` against a PostgreSQL 17.12 service; `REQUIRE_INTEGRATION_DB=true` makes a missing database fail instead of skipping |
-| **Docker Compose smoke test** | `docker compose up --build --wait`, then checks health through nginx (`status: ok`, `db: ok`), the SPA and its route fallback, the API error envelope, and the database init script; prints logs on failure and always tears down |
+| **API integration tests (PostgreSQL 17)** | against a PostgreSQL 17.12 service: `db:generate` → `db:migrate` on a fresh database → **`db:drift`** (fails on any difference) → **seed twice** → `npm run test:integration` (template migrated again with `prisma migrate deploy`; backstop, concurrency, seed and cross-check suites). `REQUIRE_INTEGRATION_DB=true` makes a missing database fail instead of skipping |
+| **Docker Compose smoke test** | `docker compose up --build --wait` from a clean volume, then checks: health through nginx (`status: ok`, `db: ok`), the SPA and its route fallback, the API error envelope, the database init script, **the `migrate` job exited 0, 3 migrations applied, seed data present, re-running `migrate` changes nothing, and `roadtrack_app` cannot UPDATE `audit_log`**; prints logs on failure and always tears down |
 
-Actions are pinned to commit SHAs, and the workflow has read-only permissions. **Triggers:** pushes to `main`, `develop` and `feature/**`, and pull requests to `main` and `develop`. Only `main` is used today; the other triggers are left over from M0 and do nothing harmful ([DEC-16](DECISIONS.md#dec-16--leftover-ci-triggers)).
+Actions are pinned to commit SHAs, and the workflow has read-only permissions. **Triggers:** pushes and pull requests to `main` only ([DEC-16](DECISIONS.md#dec-16--leftover-ci-triggers), M2.1).
 
 *History:* M0 was developed on `feature/m0-foundation` under an earlier `main`/`develop`/pull-request model and then fast-forwarded into `main`. The workflow was simplified to the main-only model above after M0.
 
@@ -784,7 +869,7 @@ Actions are pinned to commit SHAs, and the workflow has read-only permissions. *
 - **BR-40** Certified = normalize(approved segments − their revocations) − normalize(open flags). Measured once. Lengths are never subtracted directly. Approved, at-risk and certified km are all shown.
 - **BR-41** Stuck stretches are defined as in §10. Rejected RFIs are not evidence that the next layer has started.
 - **BR-42** Plans are monthly incremental km per layer per package, versioned. Days behind is defined as in §10.
-- **BR-43** Strip-view priority is REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED. The implementation orders the shared tier as REVOKED before AT_RISK (DEC-09). Clicking a stretch lists the RFIs overlapping it.
+- **BR-43** Strip-view priority is REVOKED/AT_RISK > APPROVED > UNDER_INSPECTION > REJECTED > NOT_STARTED. The shared tier is ordered REVOKED before AT_RISK (DEC-09, confirmed by the owner); re-approved metres show APPROVED. Clicking a stretch lists the RFIs overlapping it.
 - **BR-44** Any progress figure can be recomputed as of any past time from append-only facts.
 
 ### Variant B
@@ -846,7 +931,7 @@ Findings that shaped the design:
 |---|---|---|---|
 | M0 | Monorepo, tooling, API/web skeletons, Docker Compose, CI, this document | CI green; `docker compose up --build --wait` gives healthy db, api and web; `GET /api/v1/health` through nginx returns `{status:"ok", db:"ok"}` | **done** (`b51cfd6`) |
 | M1 | Pure domain: chainage, state machine, rule pipeline, partial split, cascade, progress, paint, invariants | unit + property tests green; ~100 % coverage of `domain/` | **done** (see below) |
-| M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI | planned |
+| M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI | **done** (see below) |
 | M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green | planned |
 | M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests | planned |
 | M5 | Partial approval | panel step 3 (0.300 km) | planned |
@@ -873,5 +958,12 @@ Findings that shaped the design:
 | M1.10 | Strip-view painting | `0c98c33` |
 | M1.11 | Domain coverage gate in CI | `b9ece28` |
 | M1.12 | Documentation and decision record | this document's update |
+
+### M2 steps
+
+| Step | Content | Commit |
+|---|---|---|
+| M2.1 | Deterministic jsdom resolution, Node ≥ 22.13, main-only CI triggers | `72c10c6` |
+| M2.2–M2.8 | Design decisions (DEC-07, DEC-11, DEC-13, DEC-20–DEC-25); schema and migrations (DB1–DB19, grants); transaction helpers and error mapper; seed and `migrate` service; integration, concurrency and cross-check suites; CI drift, seed and Compose checks | the M2 database commit |
 
 Open questions carried into later milestones are listed in [`DECISIONS.md`](DECISIONS.md#open-items-by-milestone).

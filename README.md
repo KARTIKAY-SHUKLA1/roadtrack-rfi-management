@@ -2,7 +2,12 @@
 
 **RFI workflow with layer-wise progress monitoring** for road construction. Rodic Full Stack Developer case study, Assignment 4, **Variant B: Revoked approval**.
 
-> **Status: M0 (foundation) and M1 (pure domain logic) are complete.** The business rules run as tested domain functions, but there is no database schema, authentication, RFI API or user interface yet. Those arrive in M2–M9 (see [Roadmap](#roadmap)).
+> **Status: M0 (foundation), M1 (pure domain logic) and M2 (database) are complete.**
+> - The business rules run as tested domain functions.
+> - PostgreSQL enforces them independently, with constraints and triggers.
+> - The stack starts with migrations and sample data.
+>
+> Authentication, the RFI API and the user interface arrive in M3–M9 (see [Roadmap](#roadmap)).
 
 ---
 
@@ -44,7 +49,14 @@ Browser ──► nginx :8080 ──┬─ /        → React SPA (static)
 - **Single origin.** nginx serves the SPA and proxies the API, so the browser never needs CORS.
 - **Pure domain core.** Chainage, interval maths, the RFI state machine, layer rules, progress, the Variant B cascade and strip painting are plain functions with no database, clock or HTTP, tested in isolation.
 - **Progress is never stored.** It is derived from approval, revocation and risk-flag facts, so it cannot drift from the approvals.
-- **The database will enforce invariants too** (designed and validated, built in M2): GiST exclusion constraints, triggers, append-only audit tables.
+- **The database enforces the invariants too** (M2). It refuses invalid data even if application code has a bug, using:
+  - GiST exclusion constraints (no overlapping open RFIs, no double revocation, disjoint revisions);
+  - containment and relationship triggers;
+  - the §7 state machine;
+  - commit-time checks that the layer stack stays valid;
+  - append-only facts and audit, plus an RFI status history;
+  - a least-privilege application role.
+- **One lock per package.** Every write runs in `runPackageCommand` (package advisory lock, 5 s timeout → 503 `BUSY_RETRY`), so two engineers acting at once never both succeed. Dashboards read one consistent snapshot through `runSnapshotRead`.
 
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (design, data model, business rules, worked example). Decisions made during implementation: [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
@@ -55,14 +67,15 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (design, data model, bus
 | Runtime | Node.js 22 (minimum 22.13) |
 | API | Express 5, Zod 4, pino, helmet |
 | Web | React 19, Vite 8, Tailwind CSS 4 |
-| Database | PostgreSQL 17 (Prisma 7 from M2) |
+| Database | PostgreSQL 17 (btree_gist, multiranges), Prisma 7.10.1 with `@prisma/adapter-pg`, hand-written SQL migrations |
 | Tests | Vitest 5, fast-check (property tests), Supertest, Testing Library, `@vitest/coverage-v8` |
 | Delivery | Docker Compose, GitHub Actions |
 
 ### Repository layout
 
 ```
-apps/api           Express API: health endpoint (M0) and pure domain logic in src/domain (M1)
+apps/api           Express API: health endpoint (M0), pure domain logic in src/domain (M1),
+                   database in prisma/ (schema, migrations) and src/db/ (transactions, errors, audit, seed) (M2)
 apps/web           React + Vite + Tailwind SPA shell, served by nginx in Docker
 packages/shared    Shared by API and web: chainage, interval maths, enums, Zod schemas
 docker/            Database first-run init script
@@ -82,8 +95,9 @@ The domain modules and their responsibilities are listed in [ARCHITECTURE.md §4
 
 ### Configuration
 All settings are documented in [`.env.example`](.env.example). To override the defaults, copy it to `.env`; `.env` files are never committed. Variables:
-- Docker Compose: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `WEB_PORT`, `NODE_ENV`, `LOG_LEVEL`
+- Docker Compose: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `SEED_USER_PASSWORD`, `WEB_PORT`, `NODE_ENV`, `LOG_LEVEL`
 - Running the API locally: `PORT`, `DATABASE_URL`
+- Migrations and seed locally: `DATABASE_URL` (schema owner), optional `SEED_DATABASE_URL`
 - Integration tests: `TEST_DATABASE_URL`
 - Web dev server: `VITE_API_PROXY_TARGET`
 
@@ -97,12 +111,24 @@ docker compose up --build
 
 Then open **http://localhost:8080**. The API health check (through nginx) is http://localhost:8080/api/v1/health and returns `{"status":"ok","db":"ok",…}`. Stop with `Ctrl+C` or `docker compose down`; reset the database completely with `docker compose down -v`.
 
-> Today the app shows the shell with a live API and database status badge. RFI screens arrive in M8–M9.
+Startup order: `db` (healthy) → `migrate` (applies the migrations, then the idempotent seed; exits 0) → `api` → `web`. If a migration fails, the stack does not start.
+
+**Sample data** (development only):
+- **Users.** Password `roadtrack-dev-only`, or your `SEED_USER_PASSWORD`:
+  - `admin@roadtrack.local`, `pm@roadtrack.local`
+  - `engineer1@roadtrack.local` to `engineer3@roadtrack.local`
+  - `contractor.alpha@roadtrack.local`, `contractor.beta@roadtrack.local`
+- **Packages and layers.** Packages PKG-1 and PKG-2, and the six layers.
+- **The panel scenario's starting point on PKG-1.** GSB is approved on 10+000–10+500 and 10+700–11+000, over approved Embankment and Subgrade.
+
+> Today the app shows the shell with a live API and database status badge. Login arrives in M3, RFI screens in M8–M9.
 
 ### Local development (without Docker)
 
 ```bash
 npm ci                                                        # install all workspaces
+npm run db:generate -w @roadtrack/api                         # generate the Prisma client
+DATABASE_URL=postgresql://<owner>@… npm run db:setup -w @roadtrack/api   # migrate + seed
 DATABASE_URL=postgresql://… npm run dev -w @roadtrack/api     # API on :4000 (needs PostgreSQL)
 npm run dev -w @roadtrack/web                                 # web on :5173, proxies /api to the API
 ```
@@ -116,7 +142,8 @@ npm run dev -w @roadtrack/web                                 # web on :5173, pr
 | `npm run check` | ESLint + Prettier check + all unit tests + web build: **run before every push** |
 | `npm test` | unit tests of every workspace (shared, api, web), no coverage |
 | `npm run test:coverage` | unit tests of shared and api **with the domain coverage gate**; fails below the thresholds |
-| `npm run test:integration` | API integration tests against PostgreSQL; skipped unless `TEST_DATABASE_URL` is set (CI always sets it) |
+| `npm run test:integration` | API and database integration tests against PostgreSQL 17: every DB rule, concurrency, seed and domain cross-checks; skipped unless `TEST_DATABASE_URL` is set (CI always sets it). The role must be allowed to create databases (each test file gets its own clone of a freshly migrated template) |
+| `npm run db:migrate` / `db:drift` / `db:seed` / `db:setup` (`-w @roadtrack/api`) | apply migrations / fail on schema drift / idempotent seed / both |
 | `npm run build` | production build of the web app |
 | `npm run lint` / `npm run format:check` / `npm run format` | ESLint / Prettier check / Prettier write |
 
@@ -129,7 +156,7 @@ npm run dev -w @roadtrack/web                                 # web on :5173, pr
 | Functions | 100% | 100% | 100% |
 | Branches | 95% | 99.62% | 100% |
 
-*(measured at commit `b9ece28`)*
+*(measured at commit `b9ece28` and unchanged in M2)*
 
 The two uncovered API branches are unreachable defensive fallbacks, explained in [DECISIONS.md, DEC-08](docs/DECISIONS.md#dec-08--coverage-gate-thresholds-and-scope).
 
@@ -137,8 +164,13 @@ The domain tests include **property-based tests** checked against independent pe
 
 **CI** (GitHub Actions) runs three jobs on every push to `main`:
 1. lint, format, unit tests with the coverage gate, web tests, and build; coverage reports are uploaded as the `domain-coverage` artifact
-2. API integration tests on PostgreSQL 17
-3. a Docker Compose smoke test
+2. on PostgreSQL 17: migrations on a fresh database, a schema drift check, the seed run twice, then the API and database integration suites
+3. a Docker Compose smoke test from a clean volume:
+   - health through nginx;
+   - the migrate job succeeded;
+   - seed data is present;
+   - re-running migrate changes nothing;
+   - the application role cannot modify the audit log.
 
 Check the run under **Actions** on GitHub.
 
@@ -162,8 +194,8 @@ Full details: [ARCHITECTURE.md §20](docs/ARCHITECTURE.md#20-engineering-workflo
 |---|---|---|
 | M0 | Monorepo, API and web skeletons, Docker Compose, CI, architecture | **done** |
 | M1 | Pure domain: chainage and intervals, state machine, rule pipeline, coverage and progress, revisions and partial split, Variant B cascade and invariants, strip painting, coverage gate, documentation | **done** |
-| M2 | Database schema, SQL constraints and triggers, transaction helpers, migrations, seed data | next |
-| M3 | Authentication, CSRF protection, role-based access | planned |
+| M2 | Database schema, SQL constraints and triggers, transaction helpers, migrations, seed data | **done** |
+| M3 | Authentication, CSRF protection, role-based access | next |
 | M4–M5 | RFI workflow API, revisions, audit; partial approval | planned |
 | M6 | Variant B API: revocation, impact preview, flag resolution, as-of history | planned |
 | M7 | Progress, strip view, planned vs actual, stuck stretches | planned |

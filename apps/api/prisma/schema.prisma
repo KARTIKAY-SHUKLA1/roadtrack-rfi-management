@@ -1,0 +1,408 @@
+// RoadTrack data model (ARCHITECTURE §5). The migrations in ./migrations are
+// hand-written SQL and are the source of truth for the database: they add
+// what Prisma cannot express (generated int4range columns, CHECK and
+// exclusion constraints, triggers, grants). This file mirrors the tables so
+// the client is typed, and `npm run db:drift` must report no difference.
+//
+// Every relation is onDelete: Restrict, onUpdate: NoAction, matching the SQL
+// (history can never be removed by a cascade). Chainage columns are integer
+// metres, half-open [startM, endM).
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CompanyKind {
+  CONTRACTOR
+  CLIENT
+
+  @@map("company_kind")
+}
+
+enum UserRole {
+  CONTRACTOR
+  ENGINEER
+  PROJECT_MANAGER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum RfiStatus {
+  DRAFT
+  SUBMITTED
+  SCHEDULED
+  INSPECTED
+  APPROVED
+  REJECTED
+  PARTLY_APPROVED
+  REVOKED
+
+  @@map("rfi_status")
+}
+
+enum RfiOrigin {
+  NEW
+  REJECTION_REVISION
+  PARTIAL_LEFTOVER
+  REVOCATION_REWORK
+
+  @@map("rfi_origin")
+}
+
+enum RevocationSource {
+  LAB_TEST
+  FLAG_RESOLUTION
+
+  @@map("revocation_source")
+}
+
+enum FlagResolution {
+  CLEARED
+  REVOKED
+  SUPERSEDED
+
+  @@map("flag_resolution")
+}
+
+model Company {
+  id        Int         @id @default(autoincrement())
+  name      String      @unique(map: "company_name_key")
+  kind      CompanyKind
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  users    User[]
+  packages Package[]
+
+  @@map("company")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique(map: "app_user_email_key")
+  passwordHash String   @map("password_hash")
+  name         String
+  role         UserRole
+  companyId    Int?     @map("company_id")
+  isActive     Boolean  @default(true) @map("is_active")
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  packageAssignments PackageEngineer[]
+  createdRfis        Rfi[]              @relation("RfiCreatedBy")
+  scheduledRfis      Rfi[]              @relation("RfiScheduledBy")
+  inspectedRfis      Rfi[]              @relation("RfiInspectedBy")
+  decidedRfis        Rfi[]              @relation("RfiDecidedBy")
+  approvals          ApprovalSegment[]
+  revocations        Revocation[]
+  resolvedFlags      RiskFlag[]
+  statusChanges      RfiStatusHistory[]
+  plans              Plan[]
+  auditEntries       AuditLog[]
+
+  @@index([companyId], map: "app_user_company_id_idx")
+  @@map("app_user")
+}
+
+model Project {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique(map: "project_code_key")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  packages Package[]
+
+  @@map("project")
+}
+
+model Package {
+  id                  Int      @id @default(autoincrement())
+  projectId           Int      @map("project_id")
+  code                String   @unique(map: "package_code_key")
+  name                String
+  startM              Int      @default(0) @map("start_m")
+  endM                Int      @default(20000) @map("end_m")
+  contractorCompanyId Int      @map("contractor_company_id")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  project           Project @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  contractorCompany Company @relation(fields: [contractorCompanyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  engineers     PackageEngineer[]
+  counters      RfiCounter[]
+  rfis          Rfi[]
+  segments      ApprovalSegment[]
+  revocations   Revocation[]
+  flags         RiskFlag[]
+  statusHistory RfiStatusHistory[]
+  plans         Plan[]
+
+  @@index([projectId], map: "package_project_id_idx")
+  @@index([contractorCompanyId], map: "package_contractor_company_id_idx")
+  @@map("package")
+}
+
+model PackageEngineer {
+  packageId Int      @map("package_id")
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([packageId, userId])
+  @@index([userId], map: "package_engineer_user_id_idx")
+  @@map("package_engineer")
+}
+
+model Layer {
+  id       Int    @id @default(autoincrement())
+  code     String @unique(map: "layer_code_key")
+  name     String
+  sequence Int    @unique(map: "layer_sequence_key")
+
+  counters    RfiCounter[]
+  rfis        Rfi[]
+  segments    ApprovalSegment[]
+  revocations Revocation[]
+  flags       RiskFlag[]
+  planEntries PlanEntry[]
+
+  @@map("layer")
+}
+
+model RfiCounter {
+  packageId  Int @map("package_id")
+  layerId    Int @map("layer_id")
+  nextSerial Int @default(1) @map("next_serial")
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer   Layer   @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([packageId, layerId])
+  @@map("rfi_counter")
+}
+
+model Rfi {
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  packageId          Int                       @map("package_id")
+  layerId            Int                       @map("layer_id")
+  serial             Int
+  revision           Int                       @default(0)
+  parentRfiId        String?                   @map("parent_rfi_id") @db.Uuid
+  rootRfiId          String                    @map("root_rfi_id") @db.Uuid
+  origin             RfiOrigin                 @default(NEW)
+  originRevocationId String?                   @map("origin_revocation_id") @db.Uuid
+  startM             Int                       @map("start_m")
+  endM               Int                       @map("end_m")
+  chainage           Unsupported("int4range")? @default(dbgenerated())
+  status             RfiStatus                 @default(DRAFT)
+  description        String                    @default("")
+  createdById        String                    @map("created_by") @db.Uuid
+  submittedAt        DateTime?                 @map("submitted_at") @db.Timestamptz(3)
+  scheduledFor       DateTime?                 @map("scheduled_for") @db.Timestamptz(3)
+  scheduledById      String?                   @map("scheduled_by") @db.Uuid
+  inspectedAt        DateTime?                 @map("inspected_at") @db.Timestamptz(3)
+  inspectedById      String?                   @map("inspected_by") @db.Uuid
+  inspectionNotes    String?                   @map("inspection_notes")
+  decidedAt          DateTime?                 @map("decided_at") @db.Timestamptz(3)
+  decidedById        String?                   @map("decided_by") @db.Uuid
+  decisionReason     String?                   @map("decision_reason")
+  version            Int                       @default(0)
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  package          Package     @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer            Layer       @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  parent           Rfi?        @relation("RfiParent", fields: [parentRfiId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  children         Rfi[]       @relation("RfiParent")
+  root             Rfi         @relation("RfiRoot", fields: [rootRfiId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tree             Rfi[]       @relation("RfiRoot")
+  originRevocation Revocation? @relation("RfiOriginRevocation", fields: [originRevocationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  createdBy        User        @relation("RfiCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  scheduledBy      User?       @relation("RfiScheduledBy", fields: [scheduledById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  inspectedBy      User?       @relation("RfiInspectedBy", fields: [inspectedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  decidedBy        User?       @relation("RfiDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  segment       ApprovalSegment?
+  flags         RiskFlag[]
+  statusHistory RfiStatusHistory[]
+
+  @@unique([packageId, layerId, serial, revision], map: "rfi_number_key")
+  @@index([packageId, layerId, status], map: "rfi_package_id_layer_id_status_idx")
+  @@index([rootRfiId], map: "rfi_root_rfi_id_idx")
+  @@index([parentRfiId], map: "rfi_parent_rfi_id_idx")
+  @@index([layerId], map: "rfi_layer_id_idx")
+  @@map("rfi")
+}
+
+model ApprovalSegment {
+  id           String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rfiId        String                    @unique(map: "approval_segment_rfi_id_key") @map("rfi_id") @db.Uuid
+  packageId    Int                       @map("package_id")
+  layerId      Int                       @map("layer_id")
+  startM       Int                       @map("start_m")
+  endM         Int                       @map("end_m")
+  chainage     Unsupported("int4range")? @default(dbgenerated())
+  approvedById String                    @map("approved_by") @db.Uuid
+  approvedAt   DateTime                  @map("approved_at") @db.Timestamptz(3)
+
+  rfi        Rfi     @relation(fields: [rfiId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  package    Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer      Layer   @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  approvedBy User    @relation(fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  revocations Revocation[]
+
+  @@index([packageId, layerId], map: "approval_segment_package_id_layer_id_idx")
+  @@index([layerId], map: "approval_segment_layer_id_idx")
+  @@index([approvedById], map: "approval_segment_approved_by_idx")
+  @@map("approval_segment")
+}
+
+model Revocation {
+  id                String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  approvalSegmentId String                    @map("approval_segment_id") @db.Uuid
+  operationId       String                    @map("operation_id") @db.Uuid
+  packageId         Int                       @map("package_id")
+  layerId           Int                       @map("layer_id")
+  startM            Int                       @map("start_m")
+  endM              Int                       @map("end_m")
+  chainage          Unsupported("int4range")? @default(dbgenerated())
+  source            RevocationSource
+  sourceFlagId      String?                   @map("source_flag_id") @db.Uuid
+  reason            String
+  labTestRef        String?                   @map("lab_test_ref")
+  revokedById       String                    @map("revoked_by") @db.Uuid
+  revokedAt         DateTime                  @map("revoked_at") @db.Timestamptz(3)
+
+  segment    ApprovalSegment @relation(fields: [approvalSegmentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  package    Package         @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer      Layer           @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sourceFlag RiskFlag?       @relation("RevocationSourceFlag", fields: [sourceFlagId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  revokedBy  User            @relation(fields: [revokedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  reworkRfis    Rfi[]      @relation("RfiOriginRevocation")
+  flags         RiskFlag[] @relation("FlagRevocation")
+  resolvedFlags RiskFlag[] @relation("FlagResolutionRevocation")
+
+  @@index([packageId, layerId], map: "revocation_package_id_layer_id_idx")
+  @@index([operationId], map: "revocation_operation_id_idx")
+  @@index([layerId], map: "revocation_layer_id_idx")
+  @@index([sourceFlagId], map: "revocation_source_flag_id_idx")
+  @@index([revokedById], map: "revocation_revoked_by_idx")
+  @@map("revocation")
+}
+
+model RiskFlag {
+  id                     String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rfiId                  String                    @map("rfi_id") @db.Uuid
+  revocationId           String                    @map("revocation_id") @db.Uuid
+  packageId              Int                       @map("package_id")
+  layerId                Int                       @map("layer_id")
+  startM                 Int                       @map("start_m")
+  endM                   Int                       @map("end_m")
+  chainage               Unsupported("int4range")? @default(dbgenerated())
+  raisedAt               DateTime                  @map("raised_at") @db.Timestamptz(3)
+  resolvedAt             DateTime?                 @map("resolved_at") @db.Timestamptz(3)
+  resolvedById           String?                   @map("resolved_by") @db.Uuid
+  resolution             FlagResolution?
+  resolutionNote         String?                   @map("resolution_note")
+  resolutionRevocationId String?                   @map("resolution_revocation_id") @db.Uuid
+
+  rfi                  Rfi         @relation(fields: [rfiId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  revocation           Revocation  @relation("FlagRevocation", fields: [revocationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  package              Package     @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer                Layer       @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  resolvedBy           User?       @relation(fields: [resolvedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  resolutionRevocation Revocation? @relation("FlagResolutionRevocation", fields: [resolutionRevocationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  revocationsSourced Revocation[] @relation("RevocationSourceFlag")
+
+  @@index([packageId, layerId], map: "risk_flag_package_id_layer_id_idx")
+  @@index([rfiId], map: "risk_flag_rfi_id_idx")
+  @@index([revocationId], map: "risk_flag_revocation_id_idx")
+  @@index([layerId], map: "risk_flag_layer_id_idx")
+  @@index([resolvedById], map: "risk_flag_resolved_by_idx")
+  @@index([resolutionRevocationId], map: "risk_flag_resolution_revocation_id_idx")
+  @@map("risk_flag")
+}
+
+model RfiStatusHistory {
+  id          BigInt     @id @default(autoincrement())
+  rfiId       String     @map("rfi_id") @db.Uuid
+  packageId   Int        @map("package_id")
+  fromStatus  RfiStatus? @map("from_status")
+  toStatus    RfiStatus  @map("to_status")
+  changedAt   DateTime   @map("changed_at") @db.Timestamptz(3)
+  changedById String     @map("changed_by") @db.Uuid
+  requestId   String?    @map("request_id")
+
+  rfi       Rfi     @relation(fields: [rfiId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  package   Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  changedBy User    @relation(fields: [changedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([rfiId, changedAt], map: "rfi_status_history_rfi_id_changed_at_idx")
+  @@index([packageId, changedAt], map: "rfi_status_history_package_id_changed_at_idx")
+  @@index([changedById], map: "rfi_status_history_changed_by_idx")
+  @@map("rfi_status_history")
+}
+
+model Plan {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  packageId    Int      @map("package_id")
+  version      Int
+  uploadedById String   @map("uploaded_by") @db.Uuid
+  uploadedAt   DateTime @map("uploaded_at") @db.Timestamptz(3)
+  isActive     Boolean  @default(true) @map("is_active")
+
+  package    Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  uploadedBy User    @relation(fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  entries PlanEntry[]
+
+  @@unique([packageId, version], map: "plan_package_id_version_key")
+  @@index([uploadedById], map: "plan_uploaded_by_idx")
+  @@map("plan")
+}
+
+model PlanEntry {
+  planId   String   @map("plan_id") @db.Uuid
+  layerId  Int      @map("layer_id")
+  month    DateTime @db.Date
+  plannedM Int      @map("planned_m")
+
+  plan  Plan  @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  layer Layer @relation(fields: [layerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([planId, layerId, month])
+  @@index([layerId], map: "plan_entry_layer_id_idx")
+  @@map("plan_entry")
+}
+
+model AuditLog {
+  id         BigInt    @id @default(autoincrement())
+  entityType String    @map("entity_type")
+  entityId   String    @map("entity_id")
+  action     String
+  actorId    String?   @map("actor_id") @db.Uuid
+  actorRole  UserRole? @map("actor_role")
+  oldValue   Json?     @map("old_value")
+  newValue   Json?     @map("new_value")
+  reason     String?
+  requestId  String?   @map("request_id")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([entityType, entityId, createdAt], map: "audit_log_entity_type_entity_id_created_at_idx")
+  @@index([actorId], map: "audit_log_actor_id_idx")
+  @@map("audit_log")
+}
