@@ -5,11 +5,12 @@
 // scope come from the session, never from the request.
 import { Router } from 'express';
 import { z } from 'zod';
-import { ERROR_CODES, ROLES } from '@roadtrack/shared';
+import { ERROR_CODES } from '@roadtrack/shared';
 import { AppError } from '../lib/errors.js';
 import { parseInput } from '../lib/validate.js';
 import { canViewPackage } from '../domain/access.js';
 import { requireAuth } from '../middleware/auth.js';
+import { scopeFilter } from '../auth/scope.js';
 
 const PACKAGE_FIELDS = Object.freeze({
   id: true,
@@ -23,13 +24,6 @@ const PACKAGE_FIELDS = Object.freeze({
 });
 
 const idSchema = z.object({ id: z.coerce.number().int().min(1).max(2_147_483_647) }).strict();
-
-/** Prisma filter equivalent to canViewPackage, so lists are scoped in SQL. */
-function scopeFilter(actor) {
-  if (actor.role === ROLES.CONTRACTOR) return { contractorCompanyId: actor.companyId ?? -1 };
-  if (actor.role === ROLES.ENGINEER) return { id: { in: [...actor.packageIds] } };
-  return {}; // project manager, admin: every package
-}
 
 const toBody = ({ contractorCompanyId: _omit, ...pkg }) => pkg;
 

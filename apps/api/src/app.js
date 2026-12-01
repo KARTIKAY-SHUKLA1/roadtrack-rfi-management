@@ -10,6 +10,7 @@ import { csrfCheck, jsonOnly, originCheck } from './middleware/requestSecurity.j
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { packagesRouter } from './routes/packages.js';
+import { rfisRouter } from './routes/rfis.js';
 
 /**
  * Builds the Express application. Dependencies are injected so tests can
@@ -23,10 +24,12 @@ import { packagesRouter } from './routes/packages.js';
  *   session (cookie -> JWT -> user row), then the CSRF token check
  *   routes, 404, error envelope
  *
- * @param {{ db: object, prisma: object, auth: object, logger: object, version?: string }} deps
- *   auth: from createAuthConfig (auth/config.js)
+ * @param {{ db: object, prisma: object, auth: object, logger: object, version?: string,
+ *   clock?: () => Date }} deps
+ *   auth: from createAuthConfig (auth/config.js); clock: the command clock
+ *   (defaults to the auth clock; the development clock override arrives in M7)
  */
-export function createApp({ db, prisma, auth, logger, version = '0.1.0' }) {
+export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock }) {
   if (auth === null || typeof auth !== 'object') {
     throw new TypeError('createApp: auth configuration is required');
   }
@@ -55,6 +58,7 @@ export function createApp({ db, prisma, auth, logger, version = '0.1.0' }) {
 
   app.use(`${API_PREFIX}/auth`, authRouter({ prisma, auth }));
   app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth }));
+  app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: clock ?? auth.now }));
 
   app.use(notFound());
   app.use(errorHandler({ logger }));

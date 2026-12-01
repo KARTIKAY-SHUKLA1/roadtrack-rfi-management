@@ -9,20 +9,16 @@
 //   only missing rows are created; existing rows are never changed (existing
 //   users are never rehashed). A second run creates and changes nothing.
 // - Writes like the API: reference data in one transaction holding the
-//   config lock; every RFI step in its own runPackageCommand (package lock,
-//   command context for the status-history and integrity triggers), each
-//   with an audit row. All timestamps are fixed (seedData.js).
-import { randomUUID } from 'node:crypto';
+//   config lock; every RFI step goes through the RFI service the API uses
+//   (rfi/service.js: runPackageCommand, state machine, layer rules, audit
+//   row, status history). All timestamps are fixed (seedData.js).
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { createLogger } from '../lib/logger.js';
+import { toActor } from '../auth/service.js';
+import { createRfi, performAction } from '../rfi/service.js';
 import { writeAudit } from './audit.js';
-import {
-  CONFIG_LOCK,
-  LOCK_TIMEOUT,
-  TRANSACTION_LIMITS,
-  runPackageCommand,
-} from './transactions.js';
+import { CONFIG_LOCK, LOCK_TIMEOUT, TRANSACTION_LIMITS } from './transactions.js';
 import {
   ASSIGNMENTS,
   BCRYPT_COST,
@@ -157,139 +153,72 @@ async function seedReference(prisma, { now, password, counts }) {
 /** The DRAFT → APPROVED steps of one sample RFI; `from` is the status a step starts from. */
 function stepsOf(def, { contractor, engineer }) {
   return [
-    { action: 'create', from: null, to: 'DRAFT', actor: contractor, at: def.createdAt },
-    {
-      action: 'submit',
-      from: 'DRAFT',
-      to: 'SUBMITTED',
-      actor: contractor,
-      at: def.submittedAt,
-      data: { submittedAt: def.submittedAt },
-    },
+    { action: 'create', from: null, actor: contractor, at: def.createdAt },
+    { action: 'submit', from: 'DRAFT', actor: contractor, at: def.submittedAt },
     {
       action: 'schedule',
       from: 'SUBMITTED',
-      to: 'SCHEDULED',
       actor: engineer,
       at: def.scheduledAt,
-      data: { scheduledFor: def.scheduledFor, scheduledById: engineer.id },
+      payload: { scheduledFor: def.scheduledFor.toISOString() },
     },
     {
       action: 'inspect',
       from: 'SCHEDULED',
-      to: 'INSPECTED',
       actor: engineer,
       at: def.inspectedAt,
-      data: {
-        inspectedAt: def.inspectedAt,
-        inspectedById: engineer.id,
-        inspectionNotes: def.inspectionNotes,
-      },
+      payload: { inspectionNotes: def.inspectionNotes },
     },
-    {
-      action: 'approve',
-      from: 'INSPECTED',
-      to: 'APPROVED',
-      actor: engineer,
-      at: def.approvedAt,
-      data: { decidedAt: def.approvedAt, decidedById: engineer.id },
-    },
+    { action: 'approve', from: 'INSPECTED', actor: engineer, at: def.approvedAt },
   ];
 }
 
-/** Allocates the next serial of (package, layer) under the package lock. */
-async function allocateSerial(tx, packageId, layerId) {
-  const [{ serial }] = await tx.$queryRaw`
-    INSERT INTO rfi_counter (package_id, layer_id, next_serial)
-    VALUES (${packageId}::int, ${layerId}::int, 2)
-    ON CONFLICT (package_id, layer_id)
-      DO UPDATE SET next_serial = rfi_counter.next_serial + 1
-    RETURNING next_serial - 1 AS serial`;
-  return Number(serial);
+/** The domain actor of a seeded user (role and scope from the database). */
+async function actorOf(prisma, userId) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      role: true,
+      companyId: true,
+      packageAssignments: { select: { packageId: true }, orderBy: { packageId: 'asc' } },
+    },
+  });
+  return toActor(user);
 }
 
-/** Runs one RFI step as a package command, with its audit row. */
+/**
+ * Runs one RFI step through the same service as the API (rfi/service.js):
+ * role and scope, rules, version, audit row and status history included.
+ */
 async function runStep(prisma, { def, pkg, layer, step, rfi }) {
-  const actor = { id: step.actor.id, role: step.actor.role };
-  const requestId = `seed:${def.package}/${def.layer}/${def.serial}:${step.action}`;
-  return runPackageCommand(
-    prisma,
-    { packageId: pkg.id, actor, now: step.at, requestId },
-    async (tx) => {
-      if (step.action === 'create') {
-        const serial = await allocateSerial(tx, pkg.id, layer.id);
-        if (serial !== def.serial) {
-          throw new Error(
-            `seed: expected ${def.package}/${def.layer} serial ${def.serial}, counter gave ${serial}`,
-          );
-        }
-        const id = randomUUID();
-        const created = await tx.rfi.create({
-          data: {
-            id,
-            rootRfiId: id,
-            packageId: pkg.id,
-            layerId: layer.id,
-            serial,
-            startM: def.startM,
-            endM: def.endM,
-            description: def.description,
-            createdById: step.actor.id,
-            createdAt: step.at,
-            updatedAt: step.at,
-          },
-        });
-        await writeAudit(tx, {
-          entityType: 'rfi',
-          entityId: id,
-          action: step.action,
-          actor,
-          newValue: {
-            packageId: pkg.id,
-            layerId: layer.id,
-            serial,
-            revision: 0,
-            startM: def.startM,
-            endM: def.endM,
-            status: 'DRAFT',
-            version: 0,
-          },
-          requestId,
-          at: step.at,
-        });
-        return created;
-      }
-
-      if (step.action === 'approve') {
-        await tx.approvalSegment.create({
-          data: {
-            rfiId: rfi.id,
-            packageId: pkg.id,
-            layerId: layer.id,
-            startM: rfi.startM,
-            endM: rfi.endM,
-            approvedById: step.actor.id,
-            approvedAt: step.at,
-          },
-        });
-      }
-      const updated = await tx.rfi.update({
-        where: { id: rfi.id, version: rfi.version, status: step.from },
-        data: { ...step.data, status: step.to, version: rfi.version + 1, updatedAt: step.at },
-      });
-      await writeAudit(tx, {
-        entityType: 'rfi',
-        entityId: rfi.id,
-        action: step.action,
-        actor,
-        oldValue: { status: step.from, version: rfi.version },
-        newValue: { status: step.to, version: updated.version, ...step.data },
-        requestId,
-        at: step.at,
-      });
-      return updated;
-    },
-  );
+  const ctx = {
+    actor: await actorOf(prisma, step.actor.id),
+    now: step.at,
+    requestId: `seed:${def.package}/${def.layer}/${def.serial}:${step.action}`,
+  };
+  if (step.action === 'create') {
+    const id = await createRfi(prisma, ctx, {
+      packageId: pkg.id,
+      layerId: layer.id,
+      range: { start: def.startM, end: def.endM },
+      description: def.description,
+    });
+    const created = await prisma.rfi.findUnique({ where: { id } });
+    if (created.serial !== def.serial) {
+      throw new Error(
+        `seed: expected ${def.package}/${def.layer} serial ${def.serial}, counter gave ${created.serial}`,
+      );
+    }
+    return created;
+  }
+  await performAction(prisma, ctx, {
+    rfiId: rfi.id,
+    action: step.action,
+    expectedVersion: rfi.version,
+    payload: step.payload,
+  });
+  return prisma.rfi.findUnique({ where: { id: rfi.id } });
 }
 
 /** Creates a sample RFI if missing and walks it to APPROVED, resuming where it stopped. */
