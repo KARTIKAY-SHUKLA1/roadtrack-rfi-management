@@ -1,4 +1,4 @@
-// Public surface of the pure domain. Strip painting is added in a later M1 step.
+// Public surface of the pure domain.
 
 export { DomainError, violation } from './errors.js';
 export { assertValidLayerOrder, orderLayers, lowerLayerOf, layersAbove } from './layers.js';
@@ -38,3 +38,4 @@ export {
   checkRevisionTree,
   checkInvariants,
 } from './invariants.js';
+export { STRIP_PRIORITY, paintRanges, paintStrip } from './paint.js';

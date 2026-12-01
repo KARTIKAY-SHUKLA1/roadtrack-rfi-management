@@ -83,8 +83,9 @@ export const REVOCATION_SOURCE = Object.freeze({
 
 /**
  * Colours of the strip view (ARCHITECTURE §10, BR-43, deviation C5).
- * Values only: the painting priority between them belongs to the strip
- * painter (M1.10), where the REVOKED vs AT_RISK order is still to be agreed.
+ * Values only: the painting priority (REVOKED > AT_RISK > APPROVED >
+ * UNDER_INSPECTION > REJECTED > NOT_STARTED) is defined by the strip painter,
+ * apps/api/src/domain/paint.js.
  */
 export const STRIP_STATUS = Object.freeze({
   REVOKED: 'REVOKED',
