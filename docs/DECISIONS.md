@@ -14,7 +14,6 @@ Decisions taken while implementing the architecture, and the questions still ope
 | Milestone | Item |
 |---|---|
 | M8 | [DEC-30](#dec-30--admin-setup-endpoints-users-packages-layer-order) admin setup of users, packages and layer order (required by the brief) |
-| M6a | [DEC-12](#dec-12--multi-piece-revoke-resolution) REVOKE resolution when the flagged approval has a hole (the database now refuses the unsafe half-done case at commit) |
 | M7 / M9 | [DEC-07](#dec-07--strip-classification-timing-d6) use the M2 status history to replay past-date strips |
 
 ---
@@ -134,7 +133,7 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-12 — Multi-piece REVOKE resolution
 - **Context.** Resolving a flag by REVOKE revokes `flag ∩ effective approval` (`flagRevocationRanges`). If the approval has a revoked hole inside the flag, that is two ranges, but a revocation covers one contiguous range. `revocationImpact` with `source: FLAG_RESOLUTION` resolves the source flag in the **first** revocation, which would leave the second piece's metres unprotected (an I-Foundation breach) if the caller stopped there.
-- **Status — OPEN (M6a).** The service must either perform all pieces atomically (one transaction, the source flag resolved only once every piece is revoked) or safely refuse such a resolution. The M1 simulation skips this case deliberately.
+- **Decision — DECIDED and IMPLEMENTED (M6a): atomic.** `resolveFlagByRevoke` (apps/api/src/rfi/revocation.js) revokes **every** piece of `flag ∩ effective approval` in one transaction, all with the same `operation_id` and `source_flag_id`. Each piece is planned by `revocationImpact` on the state left by the previous piece, cascades upward and gets its own rework draft (DB12). The source flag stays open until the last piece, which resolves it REVOKED, so no metre is ever left unprotected. Refusing such resolutions was rejected: it would leave the engineer no way to end the flag. Proven by `rfi/revocation.test.js` ("DEC-12"). M6b adds the endpoint.
 - **M2 backstop.** The commit-time I-Foundation check (DB19, [DEC-22](#dec-22--database-backstops-beyond-db1db15)) refuses a transaction that resolves the source flag while leaving the second piece unprotected, so the unsafe half-done case cannot be stored. `revocation.operation_id` groups the pieces revoked by one command.
 - **Milestone.** M6a.
 
@@ -349,3 +348,18 @@ Decisions taken while implementing the architecture, and the questions still ope
   - **Audit.** One `partApprove` row on the RFI, and one `create` row per leftover. The reason is "carried" in the leftover's audit row, not in its `decision_reason`, which belongs to a decision the leftover has not had yet.
   - **Progress brought forward from M7.** `GET /packages/:id/progress?asOf=` returns approved, at-risk and certified km per layer (km done = certified), from `coverage.js` in one snapshot read. It was needed to show panel step 3 (WMM km done = 0.300) end to end. M7 adds the strip view, plans and stuck stretches.
 - **Milestone.** M5.
+
+## DEC-33 — Revocation command and impact preview (M6a)
+- **Decision — IMPLEMENTED (M6a)**, in `apps/api/src/rfi/revocation.js`.
+  - **Revoke.** `POST /rfis/:id/revoke` with `{ expectedVersion, from, to, reason, labTestRef }`, by an engineer on the package, for an APPROVED or PARTLY_APPROVED RFI. It follows the DEC-31 check order. The plan's own refusals are 400 for a range outside the approval and 422 `ALREADY_REVOKED` naming the stretch.
+  - **One transaction, in insert-rule order:**
+    1. the revocation fact (`source` LAB_TEST, lab reference);
+    2. the rework DRAFT for exactly X;
+    3. one AT_RISK flag per contiguous piece on every live RFI of every layer above;
+    4. resolutions (superseded own flags);
+    5. the RFI's status (REVOKED, or PARTLY_APPROVED while approval remains, `version + 1`).
+  - **Audit.** Rows go on the RFI (`revoke`, with the lab reference, operation id, rework and flag counts), the rework (`create`), every raised flag (`raise`) and every resolved flag.
+  - **Preview.** `GET /rfis/:id/revocation-impact?from&to` runs the same `revocationImpact` plan in one snapshot read and writes nothing. It returns the resulting status, the rework number, the flags to raise (RFI numbers and stretches), affected drafts with the message their submission will get, and certified km before and after per layer. It is for engineers who could revoke.
+  - **Progress.** Progress drops with no extra code: `/packages/:id/progress` derives it from the new facts.
+  - **Query strings.** Chainage text in query strings must be URL-encoded (`+` is `%2B`).
+- **Milestone.** M6a.
