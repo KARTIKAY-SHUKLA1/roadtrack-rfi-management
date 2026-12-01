@@ -14,7 +14,6 @@ Decisions taken while implementing the architecture, and the questions still ope
 | Milestone | Item |
 |---|---|
 | M8 | [DEC-30](#dec-30--admin-setup-endpoints-users-packages-layer-order) admin setup of users, packages and layer order (required by the brief) |
-| M4 | [DEC-13](#dec-13--rework-range-semantics) whether the edit action may shrink a rework draft (the database already keeps it inside its revocation) |
 | M6a | [DEC-12](#dec-12--multi-piece-revoke-resolution) REVOKE resolution when the flagged approval has a hole (the database now refuses the unsafe half-done case at commit) |
 | M7 / M9 | [DEC-07](#dec-07--strip-classification-timing-d6) use the M2 status history to replay past-date strips |
 
@@ -150,7 +149,11 @@ Decisions taken while implementing the architecture, and the questions still ope
   - one rework per revocation (DB12);
   - siblings stay disjoint (DB10).
 - **Application level.** That the initial rework equals the revoked range exactly is guaranteed by `planRevisionChildren` and the M6a revoke command, not by the database. The database permits a later shrink inside the revocation, consistent with BR-11 (DRAFT edits) and BR-22 (revisions may shrink).
-- **Status — OPEN (M4, policy only).** Whether the edit action may shrink a rework draft or must keep it exactly equal. If shrinking is forbidden, the M4 edit command refuses range edits on rework drafts (and the invariant can be tightened to equality).
+- **Edit policy — DECIDED and IMPLEMENTED (M4).** A revision draft's range may be edited while it is a DRAFT, but only within the limits BR-22 sets for its origin. Each limit is checked by the edit command with a clear 400, and backed by the database:
+  - every revision must stay inside its parent's range;
+  - a partial-approval leftover must not cover the parent's approved part;
+  - a rework draft must stay inside its revocation's range.
+  So a rework can shrink (BR-11, BR-22 "may shrink") but never grow beyond what was revoked. The planner still creates it exactly equal to the revoked range.
 - **Milestone.** M2 (database); M4 (edit policy).
 
 ## DEC-14 — Partly live flags stay open
@@ -321,3 +324,21 @@ Decisions taken while implementing the architecture, and the questions still ope
   - the database rules: package bounds fixed at 0–20000, and layer order frozen once any RFI exists.
   Until M8 the seed provides the users, packages and layers.
 - **Milestone.** M8.
+
+## DEC-31 — RFI command semantics (M4)
+- **Decision — IMPLEMENTED (M4)**, in `apps/api/src/rfi/service.js`.
+  - **Check order.**
+    1. The RFI must exist and be visible to the actor (404).
+    2. Role and scope (403 `FORBIDDEN_ROLE`).
+    3. `expectedVersion` (409 `STALE_RFI`).
+    4. Status (409 `INVALID_TRANSITION`).
+    5. Action input (400).
+    6. Business rules (409/422, with every violation in `details.violations`).
+  - **Stale requests.** A request with an old version gets `STALE_RFI`, not `INVALID_TRANSITION`, even when the status has moved on. The message says who did what and when, from the RFI's latest audit row: *"Already approved by Eng. … at 14:02:11 IST"* (panel step 4).
+  - **One transaction per command.** Each command runs in `runPackageCommand` and re-reads the package's facts under the lock. It writes the RFI (`version + 1`), its facts and one audit row. Status history comes from the database trigger.
+  - **Serials.** `rfi_counter` allocates serials per (package, layer) under the package lock.
+  - **Revise.** It creates one DRAFT revision with the parent's range and number `max in tree + 1`. A second revise of the same rejection is 409.
+  - **Reject.** It supersedes the rejected RFI's open risk flags in the same transaction (BR-55). Otherwise a stale flag would later reduce certified progress on metres someone else gets approved.
+  - **API input.** `scheduledFor` is an ISO 8601 date-time. Chainage is `km+mmm` text (`from`, `to`). Bodies are strict, so clients can never set status, version or actors.
+  - **Seed.** The seed now drives its sample RFIs through this same service (§19).
+- **Milestone.** M4.

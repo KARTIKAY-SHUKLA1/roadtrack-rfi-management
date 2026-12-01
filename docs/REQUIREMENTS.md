@@ -11,7 +11,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 - **Planned (Mx):** designed and scheduled for milestone Mx.
 - **Stretch:** an optional item from the brief.
 
-*Last reviewed: M3 (2026-12-02).*
+*Last reviewed: M4 (2026-12-02).*
 
 ---
 
@@ -52,20 +52,20 @@ Every requirement of the brief, traced to design, code, tests and status.
 
 | ID | Requirement (brief) | Design | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| U1 | **Contractor** raises an RFI for a package, layer and chainage range (e.g. 12+000 to 12+500), **corrects rejected work and resubmits** | §7, §8 | domain: `stateMachine.js` (create, edit, submit, revise), `revisions.js`; database: `rfi`, DB3, DB11, DB16 | `stateMachine.test.js`, `revisions.test.js`, `constraints.rfi/revisions` | Partial: domain (M1) and database (M2) done; API in M4; UI in M8 |
-| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Partial: domain and database done; API M4 (part approval M5); UI M8 |
+| U1 | **Contractor** raises an RFI for a package, layer and chainage range (e.g. 12+000 to 12+500), **corrects rejected work and resubmits** | §7, §8 | domain: `stateMachine.js` (create, edit, submit, revise), `revisions.js`; database: `rfi`, DB3, DB11, DB16 | `stateMachine.test.js`, `revisions.test.js`, `constraints.rfi/revisions` | Partial: domain, database and API done (M4: create, edit, submit, revise); UI in M8 |
+| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Partial: API done for schedule, inspect, approve, reject (M4); part approval M5; UI M8 |
 | U3 | **Project manager** loads the monthly plan and watches the dashboard | §10 "Planned vs actual" | tables `plan`, `plan_entry` (M2) | `constraints.reference` (plans) | Planned: API M7, UI M9 |
 | U4 | **Admin** sets up **packages (each 20 km, 0+000 to 20+000), the layer order and users** | §5 (package bounds CHECK, layer freeze), §16 `/admin/*` | database ready (M2): bounds enforced, layer order frozen once RFIs exist; `runConfigCommand`; password hashing and 409 `CONFLICT` for duplicates (M3) | `constraints.reference`, `env`/auth tests | Planned (M8), [DEC-30](DECISIONS.md#dec-30--admin-setup-endpoints-users-packages-layer-order): admin API and screens. Seed data covers the demo until then |
-| U5 | **Status flow** Draft → Submitted → Scheduled → Inspected → Approved / Rejected / Partly approved; a rejected RFI is resubmitted as **a revision of the same number** (`PKG-1/GSB/0042/R1`) | §7, §8 | `TRANSITIONS`, `formatRfiNumber`, `nextRevisionNumbers`; DB16, DB14 `rfi_number_key` | `stateMachine.test.js` (every status × action × role), `revisions.test.js` | Partial: domain and database done; API M4 |
+| U5 | **Status flow** Draft → Submitted → Scheduled → Inspected → Approved / Rejected / Partly approved; a rejected RFI is resubmitted as **a revision of the same number** (`PKG-1/GSB/0042/R1`) | §7, §8 | `TRANSITIONS`, `formatRfiNumber`, `nextRevisionNumbers`; DB16, DB14 `rfi_number_key` | `stateMachine.test.js` (every status × action × role), `revisions.test.js`, `test/integration/rfi/*` | Done for the API (M4); UI M8 |
 
 ### Core requirements
 
 | ID | Requirement (brief) | Design | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| R1 | **State machine on the server**: only the listed transitions, only by the right role; anything else returns **an error with the reason, whatever the UI sends** | §7, §15, §16 | `stateMachine.js` (role → scope → status); DB16 (database backstop); Zod `.strict()` inputs; error envelope; status table (DEC-15) | `stateMachine.test.js`; `constraints.rfi` (DB16); M3 security suite (role, scope, strict input) | Partial: domain, database and auth done (M1–M3); action endpoints M4 |
-| R2a | **Layer rule along the chainage**: accepted only if the layer below is approved over the whole range | §9, BR-30 (certified, C2) | `rules/lowerLayerCertified.js`; DB19 (I-Foundation at commit) | `lowerLayerCertified.test.js`, `crosscheck.*` | Partial: domain and database done; API M4 |
-| R2b | The error **names the missing stretches**, e.g. *"GSB not approved on 10+500 to 10+700"* | §9, DEC-04 | `lowerLayerCertified.js`, `formatStretches` | `lowerLayerCertified.test.js`, `pipeline.test.js` (panel text) | Partial: domain done; API response M4 |
-| R2c | **Two open or approved RFIs for the same layer may not overlap** | §9, BR-31, DB1/DB5/DB6 | `rules/noOverlapOnLayer.js`; exclusion `rfi_open_no_overlap`; triggers DB5, DB6 | `noOverlapOnLayer.test.js`, `constraints.rfi/approvals`, `concurrency.test.js` | Partial: domain and database done; API M4 |
+| R1 | **State machine on the server**: only the listed transitions, only by the right role; anything else returns **an error with the reason, whatever the UI sends** | §7, §15, §16 | `stateMachine.js` (role → scope → status); DB16 (database backstop); Zod `.strict()` inputs; error envelope; status table (DEC-15) | `stateMachine.test.js`; `constraints.rfi` (DB16); M3 security suite (role, scope, strict input) | Done for the API (M4): action endpoints refuse wrong role/status with the reason; partApprove M5, revoke M6a |
+| R2a | **Layer rule along the chainage**: accepted only if the layer below is approved over the whole range | §9, BR-30 (certified, C2) | `rules/lowerLayerCertified.js`; DB19 (I-Foundation at commit) | `lowerLayerCertified.test.js`, `crosscheck.*`, `test/integration/rfi/*` | Done (API M4) |
+| R2b | The error **names the missing stretches**, e.g. *"GSB not approved on 10+500 to 10+700"* | §9, DEC-04 | `lowerLayerCertified.js`, `formatStretches` | `lowerLayerCertified.test.js`, `pipeline.test.js` (panel text), `test/integration/rfi/*`, CI Compose smoke | Done (API M4) |
+| R2c | **Two open or approved RFIs for the same layer may not overlap** | §9, BR-31, DB1/DB5/DB6 | `rules/noOverlapOnLayer.js`; exclusion `rfi_open_no_overlap`; triggers DB5, DB6 | `noOverlapOnLayer.test.js`, `constraints.rfi/approvals`, `concurrency.test.js`, `test/integration/rfi/*` | Done (API M4) |
 | R3 | **Partial approval**: approve part, reject the rest; the system **splits** the RFI; **the rejected part becomes a new revision** for the contractor | §8, BR-22, BR-32, C6 | `validatePartialApproval`, `splitLeftovers`, `planRevisionChildren`; DB3, DB10, DB18 | `revisions.test.js` (prefix, suffix, middle), `constraints.revisions` | Partial: domain and database done; API M5; UI M8 |
 | R4a | **Progress from approvals**: km done per package and layer = total length of approved stretches, **counting overlaps once** | §10, BR-40, C3 | `coverage.js` (`kmDone`, union before measuring); SQL `rt_certified` | `coverage.test.js` (property tests), `crosscheck.*` | Partial: domain and SQL done; API M7; dashboard M9 |
 | R4b | **Strip view**: chainage across, layers down, coloured by status (approved, under inspection, rejected, not started) | §10, BR-43, C5, DEC-09 | `paint.js` (`paintStrip`) | `paint.test.js` | Partial: painting done (M1); API M7; SVG M9 |
@@ -73,8 +73,8 @@ Every requirement of the brief, traced to design, code, tests and status.
 | R5 | **Planned vs actual**: PM uploads a **monthly plan of km per layer**; dashboard shows **planned and actual cumulative km per layer over time** and **how many days each layer is behind** | §10, BR-42 | `plan`, `plan_entry` tables (one active plan, DB14) | `constraints.reference` | Planned: API M7, charts M9 |
 | R6a | **Stuck stretches**: layer approved **over 30 days ago** but the **next layer hasn't started** | §10, BR-41, C9, C10 (dev clock) | – | – | Planned (M7) |
 | R6b | **RFIs waiting more than 48 hours for inspection** | §10, BR-41 | `rfi.submitted_at`; `rfi_status_history` (M2) | – | Planned (M7) |
-| R7 | **Two engineers at once**: only one succeeds, **the other sees a clear message** | §13, BR-13, BR-62 | `runPackageCommand` (package advisory lock, 5 s timeout), optimistic `version` (DB16: +1 per update), `mapDbError` | `concurrency.test.js`, `transactions.test.js` | Partial: locking and helpers done (M2); STALE_RFI message M4; UI message M8 |
-| R8a | **Audit trail**: every change records **who, what, old value, new value and when** | §14, BR-60 | `audit_log` (append-only, DB9, DB15), `writeAudit`; `rfi_status_history` (DB17); login and logout audited (M3) | `constraints.immutability`, `grants.test.js`, `transactions.test.js`, auth suite | Partial: storage, immutability and helper done; every command writes it from M4 |
+| R7 | **Two engineers at once**: only one succeeds, **the other sees a clear message** | §13, BR-13, BR-62 | `runPackageCommand` (package advisory lock, 5 s timeout), optimistic `version` (DB16: +1 per update), `mapDbError` | `concurrency.test.js`, `transactions.test.js` | Done for the API (M4: one succeeds, the other gets 409 STALE_RFI "Already approved by … at … IST"); UI message M8 |
+| R8a | **Audit trail**: every change records **who, what, old value, new value and when** | §14, BR-60 | `audit_log` (append-only, DB9, DB15), `writeAudit`; `rfi_status_history` (DB17); login and logout audited (M3) | `constraints.immutability`, `grants.test.js`, `transactions.test.js`, auth suite | Done for every M4 command (one audit row each, status history by trigger); later commands follow the same pattern |
 | R8b | **Tests for the chainage logic (gaps, overlaps, partial approval) and the state machine** | §17 | `chainage.test.js`, `intervals*.test.js`, `revisions.test.js`, `stateMachine.test.js` | coverage gate 100/95 % | Done (M1) |
 
 ### Panel scenario (must pass live)
@@ -82,9 +82,9 @@ Every requirement of the brief, traced to design, code, tests and status.
 | ID | Step | Status |
 |---|---|---|
 | P1 | GSB approved on 10+000–10+500 and 10+700–11+000 | Done as sample data (seed, M2) |
-| P2 | WMM RFI 10+000–11+000 **refused, naming 10+500 to 10+700** | Domain test done (M1); end-to-end API test M4 |
+| P2 | WMM RFI 10+000–11+000 **refused, naming 10+500 to 10+700** | Done: API integration test and CI Compose smoke (M4) |
 | P3 | WMM 10+000–10+500, approve only 10+000–10+300 → **WMM km done = 0.3** | Domain test done (M1); end-to-end API test M5 |
-| P4 | **Approve one RFI from two browsers at the same moment** | Locking proven (M2); API test M4; browser behaviour M8 |
+| P4 | **Approve one RFI from two browsers at the same moment** | Done for the API (M4 concurrency test); browser behaviour M8 |
 
 ### Stretch goals (optional)
 
@@ -104,7 +104,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 | VB2 | The **engineer revokes** the approval (role and scope; the approval stays on record; revocation is permanent) | §7 (revoke), §11, BR-51 | `TRANSITIONS.revoke` (engineer on the package); `revocationImpact`; append-only `revocation` (DB2, DB3, DB9) | `cascade.test.js`, `constraints.revocations/immutability` | Partial: domain and database done; API M6a |
 | VB2b | Revoking **part** of an approval (any contiguous range), RFI → REVOKED or PARTLY_APPROVED; a **rework draft** for the revoked range | §11, BR-50, DEC-13 | `revocationImpact` (`rfiStatusAfter`, `rework`); DB12, DB18 | `cascade.test.js`, `constraints.revisions/approvals` | Partial: as above |
 | VB3 | **Every upper-layer RFI on that stretch is flagged "at risk"** (every layer above; one flag per contiguous piece) | §11, BR-50, C4, DEC-11 | `revocationImpact.flagsToRaise`; `risk_flag` table, DB3 flag rules, DB14 pieces; DB19 refuses a missed flag | `cascade.test.js`, `cascade.walkthrough.test.js`, `constraints.flags`, `crosscheck.*` | Partial: domain and database done; API M6a; UI M9 |
-| VB3b | At-risk RFIs **cannot be approved, and nothing new can be submitted on flagged metres**, until resolved | BR-52, DEC-10 | `rules/notAtRisk.js` in submit, approve and partial-approve | `notAtRisk.test.js` | Partial: domain done; API M4/M6 |
+| VB3b | At-risk RFIs **cannot be approved, and nothing new can be submitted on flagged metres**, until resolved | BR-52, DEC-10 | `rules/notAtRisk.js` in submit, approve and partial-approve | `notAtRisk.test.js` | Partial: enforced by the M4 submit and approve endpoints; flags are raised from M6a |
 | VB3c | Ending a flag: **CLEARED** (lower layer re-certified; note), **REVOKED** (cascades), **SUPERSEDED** (automatic) | §11, BR-53–BR-56, DEC-12, DEC-14 | `checkClearFlag`, `checkResolveByRevoke`, `flagRevocationRanges`, `supersededFlags`; write-once resolution (DB9) | `cascade.test.js`, walkthrough T7–T14, `constraints.flags/invariants` | Partial: domain and database done; API M6b; DEC-12 decision in M6a |
 | VB4 | **Progress drops to match**: certified km = approved − revoked − at-risk, as a **union, measured once**, on the revoked layer and every layer above | §10, §11, BR-40, C3 | `coverage.js` (`certified`, `progress`); `revocationImpact.kmImpactByLayer`; SQL `rt_certified` | `coverage.test.js`, walkthrough §11 table, `crosscheck.*` (SQL = domain) | Partial: domain and SQL done; API M7; dashboard M9 |
 | VB5 | **Impact preview** before confirming: flagged RFIs, affected drafts, km impact | §11, `GET /rfis/:id/revocation-impact` | `revocationImpact` (same plan for preview and command) | `cascade.test.js` | Partial: domain done; API M6a; UI M9 |
