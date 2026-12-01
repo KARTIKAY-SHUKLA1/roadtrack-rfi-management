@@ -6,6 +6,8 @@
 //   PATCH  /:id              edit a DRAFT's range / description   (contractor)
 //   POST   /:id/submit|schedule|inspect|approve|reject            (§7 roles)
 //   POST   /:id/revise       new DRAFT revision of a REJECTED RFI (contractor)
+//   POST   /:id/partial-approve  approve one proper part; leftovers become
+//                            DRAFT revisions (engineer; M5)
 // Every command body carries expectedVersion (409 STALE_RFI when outdated).
 // The actor always comes from the session, never from the body.
 import { Router } from 'express';
@@ -20,7 +22,7 @@ import {
 import { AppError } from '../lib/errors.js';
 import { parseInput } from '../lib/validate.js';
 import { requireAuth } from '../middleware/auth.js';
-import { createRfi, editRfi, performAction, reviseRfi } from '../rfi/service.js';
+import { createRfi, editRfi, partApproveRfi, performAction, reviseRfi } from '../rfi/service.js';
 import { getRfiDetail, listRfis } from '../rfi/views.js';
 
 const id = z.coerce.number().int().min(1).max(2_147_483_647);
@@ -138,6 +140,13 @@ export function rfisRouter({ prisma, auth, clock }) {
       .status(201)
       .location(`${req.baseUrl}/${created}`)
       .json({ rfi: await detail(req, created) });
+  });
+
+  router.post('/:id/partial-approve', async (req, res) => {
+    const target = rfiId(req);
+    const { expectedVersion, ...payload } = parseInput(versionOnly, req.body);
+    await partApproveRfi(prisma, ctx(req), { rfiId: target, expectedVersion, payload });
+    res.json({ rfi: await detail(req, target) });
   });
 
   for (const action of [

@@ -57,8 +57,9 @@ export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock }
   app.use(csrfCheck({ auth }));
 
   app.use(`${API_PREFIX}/auth`, authRouter({ prisma, auth }));
-  app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth }));
-  app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: clock ?? auth.now }));
+  const now = clock ?? auth.now;
+  app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth, clock: now }));
+  app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: now }));
 
   app.use(notFound());
   app.use(errorHandler({ logger }));

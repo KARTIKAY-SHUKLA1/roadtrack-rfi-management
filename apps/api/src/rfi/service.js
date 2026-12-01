@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ERROR_CODES,
+  chainageRangeInput,
   FLAG_RESOLUTION,
   RFI_ACTIONS,
   RFI_ORIGIN,
@@ -26,7 +27,7 @@ import { AppError } from '../lib/errors.js';
 import { statusFor } from '../lib/httpStatus.js';
 import { assertTransition, validateActionPayload } from '../domain/stateMachine.js';
 import { RULESETS, rangeInsidePackage, runRules } from '../domain/rules/index.js';
-import { planRevisionChildren } from '../domain/revisions.js';
+import { planRevisionChildren, validatePartialApproval } from '../domain/revisions.js';
 import { supersededFlags } from '../domain/cascade.js';
 import { canViewPackage } from '../domain/access.js';
 import { formatStretches } from '../domain/rules/pipeline.js';
@@ -333,11 +334,11 @@ const RULES_FOR = {
  * Supersedes open flags of the RFI that no longer cover live work (BR-55),
  * e.g. after a rejection. Returns the superseded flag ids.
  */
-async function supersedeFlags(tx, ctx, state, rfiId, statusAfter) {
+async function supersedeFlags(tx, ctx, state, rfiId, statusAfter, extraSegments = []) {
   const after = {
     layers: state.layers,
     asOf: ctx.now.getTime(),
-    segments: state.segments,
+    segments: [...state.segments, ...extraSegments],
     revocations: state.revocations,
     flags: state.flags,
     rfis: state.rfis.map((r) => (r.id === rfiId ? { ...r, status: statusAfter } : r)),
@@ -514,5 +515,161 @@ export async function reviseRfi(prisma, ctx, { rfiId, expectedVersion }) {
       },
     });
     return id;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// partial approval (M5)
+// ---------------------------------------------------------------------------
+
+/** API input { from, to, reason } (chainage text) -> domain { approvedRange, reason }. */
+function toPartialPayload(payload) {
+  const { from, to, ...rest } = payload ?? {};
+  if (from === undefined && to === undefined) return rest; // validateActionPayload reports it
+  const parsed = chainageRangeInput.safeParse({ from, to });
+  if (!parsed.success) {
+    throw new AppError(400, ERROR_CODES.VALIDATION, 'The request is not valid.', {
+      issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+  return { ...rest, approvedRange: { start: parsed.data.start, end: parsed.data.end } };
+}
+
+/**
+ * Approves one contiguous proper part of an INSPECTED RFI (§8, BR-32): the
+ * RFI becomes PARTLY_APPROVED with an approval segment for exactly that
+ * part, and every leftover piece (one for a prefix or suffix, two for a
+ * middle part) becomes a new DRAFT revision of the same number for the
+ * contractor to correct (brief: "the rejected part becomes a new revision").
+ * Open flags that only covered leftover metres are superseded (BR-55).
+ *
+ * @param {{ rfiId: string, expectedVersion: number, payload: { from: string, to: string, reason: string } }} input
+ * @returns {Promise<{ rfiId: string, leftoverIds: string[] }>}
+ */
+export async function partApproveRfi(prisma, ctx, { rfiId, expectedVersion, payload }) {
+  const packageId = await packageOfRfi(prisma, rfiId);
+  return runPackageCommand(prisma, commandContext(ctx, packageId), async (tx) => {
+    const state = await loadPackageState(tx, packageId);
+    const rfi = visibleRfi(state, ctx.actor, rfiId);
+    const statusAfter = await checkActionAllowed(tx, {
+      rfi,
+      action: RFI_ACTIONS.PART_APPROVE,
+      actor: ctx.actor,
+      pkg: state.pkg,
+      expectedVersion,
+    });
+    const input = validateActionPayload(RFI_ACTIONS.PART_APPROVE, toPartialPayload(payload));
+    validatePartialApproval(rfi.range, input.approvedRange); // proper sub-range, else 400
+    enforce(
+      runRules(
+        RULESETS.partialApprove,
+        ruleContext(state, {
+          layerId: rfi.layerId,
+          range: input.approvedRange,
+          rfiId: rfi.id,
+          asOf: ctx.now.getTime(),
+        }),
+      ),
+    );
+
+    const reason = input.reason.trim();
+    // Write order matters for the insert-time database rules (ARCHITECTURE §5):
+    // parent status and approval segment first, then the leftovers.
+    await tx.rfi.update({
+      where: { id: rfi.id },
+      data: {
+        status: statusAfter,
+        decidedAt: ctx.now,
+        decidedById: ctx.actor.id,
+        decisionReason: reason,
+        version: { increment: 1 },
+        updatedAt: ctx.now,
+      },
+    });
+    const segment = await tx.approvalSegment.create({
+      data: {
+        rfiId: rfi.id,
+        packageId,
+        layerId: rfi.layerId,
+        startM: input.approvedRange.start,
+        endM: input.approvedRange.end,
+        approvedById: ctx.actor.id,
+        approvedAt: ctx.now,
+      },
+    });
+
+    const maxRevisionInTree = Math.max(
+      ...state.rfis.filter((r) => r.rootId === rfi.rootId).map((r) => r.revision),
+    );
+    const plans = planRevisionChildren({
+      parent: rfi,
+      origin: RFI_ORIGIN.PARTIAL_LEFTOVER,
+      approvedRange: input.approvedRange,
+      maxRevisionInTree,
+    });
+    const description = state.rowById.get(rfi.id).description;
+    const leftoverIds = [];
+    for (const plan of plans) {
+      const id = randomUUID();
+      await tx.rfi.create({
+        data: {
+          id,
+          packageId,
+          layerId: plan.layerId,
+          serial: plan.serial,
+          revision: plan.revision,
+          parentRfiId: rfi.id,
+          rootRfiId: plan.rootId,
+          origin: plan.origin,
+          startM: plan.range.start,
+          endM: plan.range.end,
+          description,
+          createdById: ctx.actor.id,
+          createdAt: ctx.now,
+          updatedAt: ctx.now,
+        },
+      });
+      await auditRfi(tx, ctx, {
+        rfiId: id,
+        action: 'create',
+        newValue: {
+          status: RFI_STATUS.DRAFT,
+          origin: plan.origin,
+          parentId: rfi.id,
+          revision: plan.revision,
+          range: plan.range,
+        },
+        reason,
+      });
+      leftoverIds.push(id);
+    }
+
+    const superseded = await supersedeFlags(tx, ctx, state, rfi.id, statusAfter, [
+      {
+        id: segment.id,
+        rfiId: rfi.id,
+        layerId: rfi.layerId,
+        range: input.approvedRange,
+        approvedAt: ctx.now.getTime(),
+      },
+    ]);
+    await auditRfi(tx, ctx, {
+      rfiId: rfi.id,
+      action: RFI_ACTIONS.PART_APPROVE,
+      oldValue: { status: rfi.status, version: rfi.version, range: rfi.range },
+      newValue: {
+        status: statusAfter,
+        version: rfi.version + 1,
+        approvedRange: input.approvedRange,
+        leftovers: plans.map((p, i) => ({
+          id: leftoverIds[i],
+          revision: p.revision,
+          range: p.range,
+        })),
+        ...(superseded.length > 0 && { supersededFlags: superseded }),
+      },
+      reason,
+    });
+    return { rfiId: rfi.id, leftoverIds };
   });
 }
