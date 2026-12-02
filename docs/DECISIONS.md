@@ -442,7 +442,7 @@ Decisions taken while implementing the architecture, and the questions still ope
     - **Audit history.** On the RFI detail, and an `/audit` page for admins and project managers.
     - **Landing page.** Project managers and admins land on the dashboard.
   - **Action buttons on flags.** Flags have no `allowedActions`. The UI shows clear and revoke only to engineers assigned to the package, and revoke only for APPROVED or PARTLY_APPROVED RFIs. The server enforces both regardless.
-- **Not yet verified.** Checked with jsdom tests and against the real API in-process, not in a real browser. A visual and accessibility review is part of the final verification phase.
+- **Verification.** Checked with jsdom tests and against the real API in-process during M9; the real-browser visual and accessibility review followed in M10 ([DEC-40](#dec-40--final-verification-findings-m10)).
 - **Milestone.** M9.
 
 ## DEC-39 — Demo data for the one-command start (M10)
@@ -458,4 +458,17 @@ Decisions taken while implementing the architecture, and the questions still ope
   - The CLI (and so Docker Compose) loads the demo unless `SEED_DEMO=false`. Tests call `seed()` without it, so their fixtures keep the plain baseline.
   - Re-running creates nothing. An RFI at or past its target status counts as done, revocations are matched by range, and plans are skipped once a package has one.
   - Proven by `db/seed.test.js`: runs twice with identical tables, and checks the Variant B state, the untouched panel area, and zero invariant breaches.
+- **Milestone.** M10.
+
+## DEC-40 — Final verification findings (M10)
+- **Context.** DEC-38 left a real-browser and accessibility review for the final phase. M10 also prepared a hosted deployment plan.
+- **Real-browser review — IMPLEMENTED.** Chromium (Playwright) ran an axe WCAG 2.1 AA scan of every screen and role, a keyboard-only sign-in, and a horizontal-overflow check at 390 px. Genuine findings, fixed in `ac84ef1`:
+  - **Colour contrast.** White on `orange-500` badges, `slate-400` text and the faded version label fell below 4.5:1. They now use `orange-700`, `slate-500`/`slate-600` and full opacity.
+  - **Links inside text** relied on colour alone. They are now underlined.
+  - **Phone width.** The dashboard's bottleneck cards could not shrink below their tables (grid items need `grid-cols-1`), and screen-reader-only captions escaped the table scrollers. Scroll wrappers are now `relative`.
+  - **Result.** 0 axe violations on all 19 captured screens, no horizontal scroll at 390 px, and keyboard-only sign-in works (skip link, visible focus). The *Sign in* button is skipped by Tab only while it is disabled (empty fields), which is intended.
+  - **Expected console entry.** One 401 from `GET /auth/me` on the sign-in page: the session probe before anyone has signed in.
+- **Proxy trust — IMPLEMENTED (`57d0c0b`).** `TRUST_PROXY` (Express `trust proxy` syntax or a hop count) replaces the fixed nginx setting, so the per-IP login limit sees the real client behind Vercel → Render. The default keeps the nginx hop.
+- **Inspection timing — ASSUMPTION (C11).** The scheduled time is recorded and shown, not enforced: an engineer may record the inspection before the scheduled slot. The brief sets no rule, and blocking early inspections would only delay work.
+- **Not built (stretch).** A weekly progress PDF and a strip PNG export. km done as of any past date is built (ST1).
 - **Milestone.** M10.

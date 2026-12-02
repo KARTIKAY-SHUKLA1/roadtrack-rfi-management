@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Status | Approved blueprint v3.1, updated after milestone M2 (2026-12-01) |
+| Status | Approved blueprint v3.1; implementation complete (M0–M10), document updated in M10 (2026-12-03) |
 | Scope | Web application: React SPA + Express API + PostgreSQL |
 | Source of truth for requirements | Rodic case-study PDF (not stored in this repository) |
 | Decisions made during implementation | [`DECISIONS.md`](DECISIONS.md) |
@@ -20,9 +20,11 @@ This document records **what** the system does, **why** it is built this way, an
 | M1 pure domain (§6–§12): chainage, intervals, enums and schemas (`packages/shared`); layers, state machine, rule pipeline, coverage, revisions, Variant B cascade, invariants and strip painting (`apps/api/src/domain`) | **implemented and tested**, coverage-gated in CI |
 | M2 database (§5, §13, §14): Prisma schema, hand-written SQL migrations (constraints, triggers, grants), transaction helpers, error mapper, status history, migrate service and idempotent seed | **implemented and tested** against PostgreSQL 17 (integration suite in CI) |
 | M3 authentication and request security (§15): JWT sessions, logout, CSRF and origin checks, JSON-only writes, rate-limited login, role and scope guards, the error-status table, scoped package reads | **implemented and tested** (unit + PostgreSQL integration security suite) |
-| RFI API, services, frontend features (§16, §18) | **designed**, built in M4–M9 |
+| M4–M7 API (§7–§12, §16): RFI workflow with audit, partial approval, Variant B revocation and flag resolution, progress, strip view, plans, stuck stretches, development clock | **implemented and tested** (PostgreSQL integration suites, including the panel scenario and the full Variant B walkthrough) |
+| M8–M9 web application (§18): sign-in, RFI flows, admin setup, dashboard, strip view, Variant B screens, audit viewer | **implemented and tested** (Testing Library suites; real-browser review in M10) |
+| M10: demo data, accessibility fixes, configurable proxy trust, documentation, deployment plan, demo material | **done** |
 
-Where a section describes planned behaviour, it says so. §24 lists every milestone with its status.
+§24 lists every milestone with its status.
 
 ---
 
@@ -55,22 +57,22 @@ Today progress reports are typed up separately and never match the approvals. Ro
 
 | Requirement (PDF) | Where it is handled | State |
 |---|---|---|
-| Server-side state machine with role checks | §7, `domain/stateMachine.js` | domain done (M1); API in M4 |
-| Layer rule with the missing stretches named in the error | §9, `domain/rules/lowerLayerCertified.js` | domain done (M1) |
-| No overlapping open or approved RFIs on a layer | §9, `domain/rules/noOverlapOnLayer.js` + DB1, DB5, DB6 | domain done (M1); database done (M2) |
-| Partial approval splits the RFI | §8, `domain/revisions.js` | domain done (M1); API in M5 |
-| Revisions `/R1`, `/R2`, … | §8, `domain/revisions.js` | domain done (M1) |
-| Progress only from approvals, overlaps counted once | §10, `domain/coverage.js` | domain done (M1) |
-| Strip view (chainage × layers, coloured, clickable) | §10, `domain/paint.js` | painting done (M1); API and UI in M7/M9 |
-| Planned vs actual, days behind | §10 | M7 |
-| Stuck stretches (30 days / 48 hours) | §10, BR-41 | M7 |
-| Two engineers at once: exactly one succeeds | §13 | locking and helpers done (M2); commands in M4 |
-| Audit trail (who, what, old, new, when) | §14 | tables, immutability and `writeAudit` done (M2); every command writes it from M4 |
+| Server-side state machine with role checks | §7, `domain/stateMachine.js`, `rfi/service.js` | done (domain M1, API M4, UI M8) |
+| Layer rule with the missing stretches named in the error | §9, `domain/rules/lowerLayerCertified.js` | done (M1, M4) |
+| No overlapping open or approved RFIs on a layer | §9, `domain/rules/noOverlapOnLayer.js` + DB1, DB5, DB6 | done (M1, M2, M4) |
+| Partial approval splits the RFI | §8, `domain/revisions.js` | done (M1, API M5, UI M8) |
+| Revisions `/R1`, `/R2`, … | §8, `domain/revisions.js` | done (M1, M4) |
+| Progress only from approvals, overlaps counted once | §10, `domain/coverage.js`, SQL `rt_certified` | done (M1, M5, dashboard M9) |
+| Strip view (chainage × layers, coloured, clickable) | §10, `domain/paint.js`, `rfi/reports.js`, web `features/strip` | done (M1, M7, M9) |
+| Planned vs actual, days behind | §10, `domain/planning.js` | done (M7, M9) |
+| Stuck stretches (30 days / 48 hours) | §10, BR-41, `domain/stuck.js` | done (M7, M9) |
+| Two engineers at once: exactly one succeeds | §13 | done (M2 locks, M4 commands, M8 message) |
+| Audit trail (who, what, old, new, when) | §14 | done (every command since M4; viewer M9) |
 | Tests for chainage logic and state machine | §17 | done (M1) |
-| **Variant B**: revoke, flag upper layers, drop progress | §11, §12, `domain/cascade.js`, `domain/invariants.js` | domain done (M1); API in M6 |
-| One-command start with sample data | §19 | done: `migrate` service + idempotent seed (M2) |
+| **Variant B**: revoke, flag upper layers, drop progress | §11, §12, `domain/cascade.js`, `domain/invariants.js`, `rfi/revocation.js`, `rfi/flags.js` | done (M1, M6a, M6b, M9) |
+| One-command start with sample data | §19 | done: `migrate` service + idempotent seed (M2), demo story (M10, DEC-39) |
 
-**Panel acceptance scenario** (to be automated as an end-to-end API test in M4/M5; steps 1–3 already pass as domain tests):
+**Panel acceptance scenario.** Automated end to end in the API integration suite (M4, M5) and run in a real browser in M10 (recorded demo, `docs/DEMO.md`):
 1. GSB is approved on `10+000–10+500` and `10+700–11+000`.
 2. A WMM RFI for `10+000–11+000` is refused with *"GSB not approved on 10+500 to 10+700"*.
 3. A WMM RFI for `10+000–10+500`, approved only on `10+000–10+300`, gives WMM km done = **0.300**.
@@ -100,11 +102,13 @@ API layers:
 ### Repository layout (npm workspaces)
 
 ```
-apps/api         Express API (M0 skeleton), pure domain logic (M1), database layer (M2):
-                 prisma/ (schema + migrations), src/db/ (client, transactions, errors, audit, seed)
-apps/web         React + Vite + Tailwind SPA (M0 shell)
+apps/api         Express API: src/domain (pure rules, M1), prisma/ + src/db (database, M2),
+                 src/auth + src/middleware (security, M3), src/rfi (RFI, Variant B and report
+                 services, M4–M7), src/admin, src/routes
+apps/web         React + Vite + Tailwind SPA: src/features (auth, rfis, admin, dashboard, strip,
+                 flags, audit, reports), src/components, src/lib
 packages/shared  Shared by both: chainage, interval maths, enums, Zod schemas, constants
-docs/            This document and DECISIONS.md
+docs/            This document, DECISIONS, REQUIREMENTS, DEPLOYMENT, DEMO, screenshots/, slides
 ```
 
 ### Code map of the domain (M1)
@@ -698,21 +702,23 @@ The SPA client (`apps/web/src/lib/apiClient.js`) keeps the CSRF token in memory 
 
 ## 16. API design (`/api/v1`)
 
-> **Status:** `GET /health` (M0); `GET /auth/csrf`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /packages` and `GET /packages/:id` (M3, §15). Everything else is designed and built in M4–M7. Admin endpoints are built in M8 ([DEC-30](DECISIONS.md#dec-30--admin-setup-endpoints-users-packages-layer-order)).
+> **Status: implemented** (M0–M9). Route files: `apps/api/src/routes/`. Command semantics: [DEC-31](DECISIONS.md#dec-31--rfi-command-semantics-m4); admin: [DEC-36](DECISIONS.md#dec-36--admin-setup-api-m8).
 
 ```
+GET  /health
 GET  /auth/csrf · POST /auth/login · POST /auth/logout · GET /auth/me
 GET  /packages · GET /packages/:id   (scoped: out of scope = 404)
-GET  /rfis?package&layer&status&from&to · GET /rfis/:id   (includes allowedActions, revisions, timeline)
+GET  /layers
+GET  /rfis?packageId&layerId&status&from&to · GET /rfis/:id   (includes allowedActions, revisions, timeline)
 POST /rfis · PATCH /rfis/:id (DRAFT only)
 POST /rfis/:id/{submit|schedule|inspect|approve|reject|partial-approve|revise|revoke}
-GET  /rfis/:id/revocation-impact
-POST /risk-flags/:id/{clear|revoke}
+GET  /rfis/:id/revocation-impact?from&to
+GET  /risk-flags?packageId&open · GET /risk-flags/:id · POST /risk-flags/:id/{clear|revoke}
 GET  /packages/:id/{progress|strip|planned-vs-actual|stuck}?asOf=
 POST /packages/:id/plans · GET /packages/:id/plans
-GET  /audit?entityType&entityId
-Admin: /admin/users · /admin/packages · /admin/layers · (dev only) /admin/clock
-GET  /health
+GET  /audit?entityType&entityId&…
+Admin: /admin/{users,companies,projects,packages,layers} · PUT /admin/layers/order
+       · PUT /admin/packages/:id/engineers · (development only) GET/POST /admin/clock
 ```
 
 Every command body carries `expectedVersion`. Error format: `{ "error": { "code", "message", "details" } }`.
@@ -759,7 +765,7 @@ Other unique violations (for example a duplicate e-mail) are 409 `CONFLICT`, wit
 
 ## 17. Testing strategy
 
-The table is the full plan. Domain-level unit and property tests exist today (see "What exists today" below); integration, concurrency, database, security and frontend suites grow with M2–M9.
+The table is the plan; every level in it is implemented. "What exists" below lists the suites by milestone, and the README has the measured results of the final M10 run.
 
 | Level | Tooling | Covers |
 |---|---|---|
@@ -785,7 +791,9 @@ Integration tests run against PostgreSQL 17 in GitHub Actions. Locally they run 
   - **`crosscheck.*`:** the §11 worked cascade replayed in PostgreSQL, plus a randomized property comparing SQL coverage and invariants with `coverage.js` / `invariants.js` and checking that the database refuses exactly the writes the domain considers invalid.
 - **Integration harness:** `npm run test:integration` migrates a template database once per run with `prisma migrate deploy` (the Docker and CI path) and gives each test file its own clone ([DEC-25](DECISIONS.md#dec-25--integration-test-databases)).
 - **Authentication and request security (M3):** unit tests for tokens, CSRF, cookies, the rate limiter, passwords, configuration, middleware, the status table and validation; and PostgreSQL integration tests in `test/integration/auth`, run as the least-privilege role. They cover login, session checks (expiry, signature, `alg: none`, claims, `token_version`, role change, deactivation), logout (all sessions end), CSRF and origin refusals, 415, cookie attributes in development and production, rate limiting, roles and scope for every seeded user, the audit rows, `no-store`, 409 `CONFLICT`, and a database outage.
-- **Web:** shell rendering tests, the API client (CSRF handling, retry, error envelope), plus a guard that the running jsdom is the pinned version (DEC-19).
+- **RFI, Variant B and reports (M4–M7), against PostgreSQL 17** (`test/integration/rfi`, `admin`, `audit`): every command with role, scope, status and stale-version refusals; the panel scenario (refusal text, 0.300 km, two simultaneous approvals); partial approval; revocation, cascade and impact preview; flag clearing and revoke resolution; the full Variant B walkthrough (T1–T15 and the §12 as-of table) through the HTTP API; strip, plans, planned vs actual, stuck stretches and the development clock; admin setup; the audit viewer.
+- **Web (M8–M9):** Testing Library suites against a fake server for sign-in, the RFI flows (buttons from `allowedActions`, partial approval, the 409 message), admin, dashboard, strip, risk flags, revocation preview and audit; the API client (CSRF handling, retry, error envelope); a guard that the running jsdom is the pinned version (DEC-19).
+- **Real browser (M10):** Chromium via Playwright with an axe WCAG 2.1 AA scan of every screen, keyboard-only sign-in, a 390 px overflow check, and the recorded end-to-end demo (`docs/DEMO.md`). These scripts are review tooling, not part of the CI suite.
 
 ### Commands
 | Command | Runs |
@@ -817,10 +825,11 @@ The two uncovered API branches are the final "equal ids" fallbacks of two order 
 
 ## 18. Frontend architecture
 
-> **Status: M0 shell only** (header with a live health badge and the layer list); everything below is built in M8–M9.
+> **Status: implemented** (M8–M9, [DEC-37](DECISIONS.md#dec-37--web-application-structure-m8), [DEC-38](DECISIONS.md#dec-38--audit-viewer-and-the-m9-screens)); reviewed in a real browser in M10 ([DEC-40](DECISIONS.md#dec-40--final-verification-findings-m10)).
 
-- **Libraries:** React Router (role-guarded routes), TanStack Query (server state, invalidation, refetch on 409), React Hook Form + Zod from `shared`, Tailwind, Recharts, custom SVG strip view.
-- **Folders:** `features/{auth,rfis,progress,plans,admin,audit}`, each with its own pages, components and API hooks.
+- **Libraries:** React Router 7 (role-guarded routes), TanStack Query 5 (server state, invalidation, refetch after 409), Tailwind CSS 4. Forms are plain controlled components validated with the shared chainage parser; the server is the authority. Charts and the strip view are hand-written SVG (no chart library), each with a "Show as a table" alternative.
+- **Folders:** `apps/web/src/features/{auth,rfis,admin,dashboard,strip,flags,audit,reports}`, each with its own pages, components and API hooks; `components/` for shared UI and `lib/` for the API client (CSRF handling), formatting (IST) and query helpers.
+- **Accessibility:** a skip link, labelled form fields, visible focus, keyboard-operable strip segments, `aria-live` status messages; every screen passes an axe WCAG 2.1 AA scan with no violations (M10), and no screen scrolls sideways at 390 px.
 - **Screens by role:**
   - **Contractor:** RFI list, create/edit with a chainage mask and live preview of lower-layer coverage, revise.
   - **Engineer:** inspection queue, RFI detail with actions, partial-approval range picker, revoke dialog with impact preview, risk flags.
@@ -855,7 +864,9 @@ Images are pinned by tag **and** digest in `docker-compose.yml` and the Dockerfi
 - **Seed contents.** Idempotent by natural keys, with deterministic contents and timestamps:
   - fictional companies, one project, PKG-1 and PKG-2, the six layers;
   - seven users: admin, project manager, three engineers and two contractors (`…@roadtrack.local`), with engineer assignments;
-  - the panel baseline on PKG-1: Embankment and Subgrade approved on 10+000–11+000, GSB approved on 10+000–10+500 and 10+700–11+000.
+  - the panel baseline on PKG-1: Embankment and Subgrade approved on 10+000–11+000, GSB approved on 10+000–10+500 and 10+700–11+000;
+  - with `SEED_DEMO=true` (the Compose default, [DEC-39](DECISIONS.md#dec-39--demo-data-for-the-one-command-start-m10)) a demo story: a full layer stack on PKG-2 with a revoked GSB stretch (at-risk WMM, DBM and BC, a rework draft), a BC RFI waiting for inspection, stuck stretches, and monthly plans for both packages.
+- **Hosted deployment** (Vercel + Render + managed PostgreSQL 17) is planned, not executed: [`DEPLOYMENT.md`](DEPLOYMENT.md). `TRUST_PROXY` sets the proxy hops in front of the API (default: the nginx hop).
 - **Seed passwords** are bcrypt (cost 12) of `SEED_USER_PASSWORD` (development default `roadtrack-dev-only`). The seed refuses to run with `NODE_ENV=production`.
 - `.gitattributes` forces LF so shell scripts work in Linux containers from a Windows checkout.
 
@@ -952,7 +963,9 @@ Actions are pinned to commit SHAs, and the workflow has read-only permissions. *
 | C9 | Next layer "hasn't started" | Rejected RFIs do not count as started | Agreed definition (BR-41) |
 | C10 | No test clock mentioned | Development-only clock offset | Lets the 30-day and 48-hour rules be demonstrated; impossible in production |
 
-Other assumptions: any assigned engineer may act on an RFI; layer order is global and frozen once RFIs exist; times are stored in UTC and shown in IST; photos and attachments are out of scope for v1.
+| C11 | "Schedules the inspection, inspects" | The scheduled time is recorded, not enforced: an inspection may be recorded before it | Engineers inspect early when the site is ready; the timeline shows both times (DEC-40) |
+
+Other assumptions: any assigned engineer may act on an RFI; layer order is global and frozen once RFIs exist; times are stored in UTC and shown in IST; photos and attachments are out of scope for v1; the stretch goals "weekly PDF" and "strip PNG export" are not built (km done as of any past date is).
 
 ---
 
@@ -981,14 +994,14 @@ Findings that shaped the design:
 | M1 | Pure domain: chainage, state machine, rule pipeline, partial split, cascade, progress, paint, invariants | unit + property tests green; ~100 % coverage of `domain/` | **done** (see below) |
 | M2 | Prisma schema + SQL migrations, transaction helpers, error mapper, `migrate` service, idempotent seed | database backstop suite green; drift check passes in CI | **done** (see below) |
 | M3 | Auth, CSRF, origin checks, RBAC + scope, Zod, hardening | security suite green | **done** |
-| M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests | planned |
-| M5 | Partial approval | panel step 3 (0.300 km) | planned |
-| M6a | Revocation, cascade, rework drafts, impact preview | revocation and concurrency tests | planned |
-| M6b | Flag resolution, as-of history | full Variant B walkthrough test | planned |
-| M7 | Progress, strip, stuck, plans, planned vs actual, dev clock | API tests + stress run with invariants | planned |
-| M8 | Frontend shell and RFI flows; admin setup of users, packages and layer order (API + screens, DEC-30) | full flow works in the browser | planned |
-| M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI | planned |
-| M10 | Hardening, README, recording, slides | submission-ready | planned |
+| M4 | Core RFI workflow API, revisions, audit | panel steps 1, 2 and 4 + concurrency tests | **done** (`cde2f07`) |
+| M5 | Partial approval | panel step 3 (0.300 km) | **done** (`7ca1fe9`) |
+| M6a | Revocation, cascade, rework drafts, impact preview | revocation and concurrency tests | **done** (`ddd3588`) |
+| M6b | Flag resolution, as-of history | full Variant B walkthrough test | **done** (`6510853`) |
+| M7 | Progress, strip, stuck, plans, planned vs actual, dev clock | API tests + stress run with invariants | **done** (`ce45aca`) |
+| M8 | Frontend shell and RFI flows; admin setup of users, packages and layer order (API + screens, DEC-30) | full flow works in the browser | **done** (`308ff57`, `b5be331`) |
+| M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI | **done** (`77ff36f`, `85a7f5e`) |
+| M10 | Demo data, real-browser and accessibility review, README, recording, slides, deployment plan | submission-ready | **done** (`b3dcd39`, `57d0c0b`, `ac84ef1` and the M10 docs commit) |
 
 ### M1 steps
 
