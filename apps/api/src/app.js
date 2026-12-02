@@ -65,8 +65,8 @@ export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock, 
   app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth, clock: now }));
   app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: now }));
   app.use(`${API_PREFIX}/risk-flags`, riskFlagsRouter({ prisma, auth, clock: now }));
-  // development clock (C10): mounted only when one exists, never in production
-  if (devClock) app.use(`${API_PREFIX}/admin`, adminRouter({ prisma, auth, devClock }));
+  // admin setup; its development-clock routes exist only with a dev clock (never in production)
+  app.use(`${API_PREFIX}/admin`, adminRouter({ prisma, auth, clock: now, devClock }));
 
   app.use(notFound());
   app.use(errorHandler({ logger }));

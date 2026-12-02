@@ -13,7 +13,6 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 | Milestone | Item |
 |---|---|
-| M8 | [DEC-30](#dec-30--admin-setup-endpoints-users-packages-layer-order) admin setup of users, packages and layer order (required by the brief) |
 | M7 / M9 | [DEC-07](#dec-07--strip-classification-timing-d6) use the M2 status history to replay past-date strips |
 
 ---
@@ -394,3 +393,23 @@ Decisions taken while implementing the architecture, and the questions still ope
     - Commands and reports use it; sessions keep real time.
     - `server.js` creates it only outside production, and the route is mounted only when it exists (BR-63).
 - **Milestone.** M7.
+
+## DEC-36 — Admin setup API (M8)
+- **Decision — IMPLEMENTED (M8)**, in `apps/api/src/admin/service.js` and `routes/admin.js`. It is for role ADMIN only. Every change runs in `runConfigCommand` (config lock exclusive, so it never interleaves with RFI commands) and is audited (`admin.*`).
+- **Endpoints.**
+  - **Users:** `GET/POST /admin/users` and `PATCH /admin/users/:id` (name, role, company, active, password).
+  - **Companies:** `GET/POST /admin/companies`.
+  - **Projects:** `GET/POST /admin/projects`.
+  - **Packages:** `GET/POST /admin/packages`, always 0+000–20+000 (BR-02); `PUT /admin/packages/:id/engineers` replaces the assignments.
+  - **Layers:** `GET/POST /admin/layers` (new layers go on top) and `PUT /admin/layers/order` (bottom to top, every layer once).
+- **Guards** are checked before the database rules, with clear errors:
+  - A contractor belongs to a contractor company, and a package goes to one (400).
+  - Only engineers can be assigned. An assigned engineer keeps the ENGINEER role until unassigned (409).
+  - An admin cannot deactivate or demote themself (409, no lock-out).
+  - The layer order cannot change once any RFI exists (409; also database rule RT013).
+  - A duplicate e-mail or code is 409 `CONFLICT` naming the field.
+  - Passwords are at least 10 characters and bcrypt-hashed.
+- **Sessions.** A role change, deactivation or password reset increments `token_version`, so the user's sessions end at once (DEC-28).
+- **Development clock.** Its routes moved into this router and still exist only with a development clock (DEC-35).
+- **Resolves.** DEC-30 (the API part; screens follow in M8).
+- **Milestone.** M8.

@@ -156,6 +156,14 @@ export class Client {
     return this.write('post', path, body, options);
   }
 
+  put(path, body, options) {
+    return this.write('put', path, body, options);
+  }
+
+  patch(path, body, options) {
+    return this.write('patch', path, body, options);
+  }
+
   async fetchCsrf() {
     const res = await this.get(`${API}/auth/csrf`);
     this.csrfToken = res.body.csrfToken;
