@@ -444,3 +444,18 @@ Decisions taken while implementing the architecture, and the questions still ope
   - **Action buttons on flags.** Flags have no `allowedActions`. The UI shows clear and revoke only to engineers assigned to the package, and revoke only for APPROVED or PARTLY_APPROVED RFIs. The server enforces both regardless.
 - **Not yet verified.** Checked with jsdom tests and against the real API in-process, not in a real browser. A visual and accessibility review is part of the final verification phase.
 - **Milestone.** M9.
+
+## DEC-39 — Demo data for the one-command start (M10)
+- **Context.** The brief asks for a one-command start "with sample data loaded". The M2–M9 seed created only the panel baseline (four approved RFIs on PKG-1), so a fresh stack showed an empty dashboard, no Variant B state and no stuck work.
+- **Decision — IMPLEMENTED (M10).** `seed({ demo: true })` adds a demo story **through the same services as the API**, with fixed, deterministic timestamps:
+  - **PKG-2, Variant B on 5+000–6+000.**
+    - Embankment, Subgrade, GSB and WMM are approved, DBM is approved on 5+000–5+800, and BC is submitted (waiting over 48 hours).
+    - A failed GSB lab test then revokes 5+200–5+400. WMM, DBM and BC are flagged AT_RISK there, and a GSB rework draft exists.
+    - Embankment 6+000–8+000, approved in October with nothing built on it, is a stuck stretch.
+  - **PKG-1.** A monthly plan, plus an Embankment RFI on 12+000–12+500 waiting for inspection. The panel area (WMM and above on 10+000–11+000) is untouched, so panel steps 2–4 start clean.
+  - **Monthly plans** for both packages (October 2026 to March 2027), uploaded by the project manager.
+- **Defaults and idempotency.**
+  - The CLI (and so Docker Compose) loads the demo unless `SEED_DEMO=false`. Tests call `seed()` without it, so their fixtures keep the plain baseline.
+  - Re-running creates nothing. An RFI at or past its target status counts as done, revocations are matched by range, and plans are skipped once a package has one.
+  - Proven by `db/seed.test.js`: runs twice with identical tables, and checks the Variant B state, the untouched panel area, and zero invariant breaches.
+- **Milestone.** M10.

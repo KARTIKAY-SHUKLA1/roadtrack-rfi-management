@@ -42,6 +42,8 @@ services:
       # The seed connects as the application role (DB15 grants are enough).
       SEED_DATABASE_URL: postgresql://roadtrack_app:${APP_DB_PASSWORD:-roadtrack_app_dev_only}@db:5432/roadtrack
       SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-roadtrack-dev-only}
+      # Demo story (Variant B on PKG-2, plans, waiting and stuck work); false = baseline only.
+      SEED_DEMO: ${SEED_DEMO:-true}
     depends_on:
       db:
         condition: service_healthy

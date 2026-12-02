@@ -92,6 +92,8 @@ describe.skipIf(!TEST_URL)('development seed', () => {
       assignments: 4,
       rfis: 4,
       steps: 20,
+      revocations: 0, // the demo story is off unless seed({ demo: true })
+      plans: 0,
     });
     const expected = {
       company: 3,
@@ -242,5 +244,71 @@ describe.skipIf(!TEST_URL)('development seed', () => {
       process.env.NODE_ENV = previous;
     }
     expect(await snapshot(db.pool)).toEqual(afterFirst);
+  });
+});
+
+describe.skipIf(!TEST_URL)('demo seed (seed({ demo: true }), loaded by the CLI and Docker)', () => {
+  let db;
+  let prisma;
+  let first;
+  let second;
+  let afterFirst;
+
+  beforeAll(async () => {
+    const { seed } = await import('../../../src/db/seed.js');
+    const { createPrisma } = await import('../../../src/db/client.js');
+    db = await createTestDatabase();
+    prisma = createPrisma({ connectionString: asAppRole(db.url), max: 3 });
+    first = await seed({ prisma, password: 'demo-password-1', demo: true });
+    afterFirst = await snapshot(db.pool);
+    second = await seed({ prisma, password: 'demo-password-1', demo: true });
+  });
+
+  afterAll(async () => {
+    await prisma?.$disconnect();
+    await db?.drop();
+  });
+
+  it('creates the demo story once and nothing on the second run', () => {
+    expect(first).toMatchObject({ rfis: 12, revocations: 1, plans: 2 });
+    expect(Object.values(second).every((n) => n === 0)).toBe(true);
+  });
+
+  it('leaves every table identical after the second run', async () => {
+    expect(await snapshot(db.pool)).toEqual(afterFirst);
+  });
+
+  it('Variant B on PKG-2: GSB revoked on 5+200-5+400, WMM, DBM and BC at risk there, a rework draft', async () => {
+    const { rows: flags } = await db.pool.query(
+      `SELECT l.code, f.start_m, f.end_m FROM risk_flag f JOIN layer l ON l.id = f.layer_id
+       WHERE f.resolved_at IS NULL ORDER BY l.sequence`,
+    );
+    expect(flags.map((f) => [f.code, f.start_m, f.end_m])).toEqual([
+      ['WMM', 5200, 5400],
+      ['DBM', 5200, 5400],
+      ['BC', 5200, 5400],
+    ]);
+    const { rows: rework } = await db.pool.query(
+      `SELECT status, start_m, end_m FROM rfi WHERE origin = 'REVOCATION_REWORK'`,
+    );
+    expect(rework).toEqual([{ status: 'DRAFT', start_m: 5200, end_m: 5400 }]);
+    const { rows: gsb } = await db.pool.query(
+      `SELECT rt_certified(p.id, l.id)::text AS c FROM package p, layer l
+       WHERE p.code = 'PKG-2' AND l.code = 'GSB'`,
+    );
+    expect(gsb[0].c).toBe('{[5000,5200),[5400,6000)}');
+  });
+
+  it('keeps the PKG-1 panel area untouched and passes every invariant', async () => {
+    const { rows } = await db.pool.query(
+      `SELECT count(*)::int AS n FROM rfi r JOIN package p ON p.id = r.package_id JOIN layer l ON l.id = r.layer_id
+       WHERE p.code = 'PKG-1' AND l.sequence >= 4`,
+    );
+    expect(rows[0].n).toBe(0); // no WMM or above on PKG-1: panel steps 2-4 start clean
+    const { rows: breaches } = await db.pool.query(
+      'SELECT count(*)::int AS n FROM package p, rt_package_invariant_breaches(p.id)',
+    );
+    expect(breaches[0].n).toBe(0);
+    expect(await count(db.pool, 'plan')).toBe(2);
   });
 });

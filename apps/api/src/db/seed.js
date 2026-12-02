@@ -14,9 +14,12 @@
 //   row, status history). All timestamps are fixed (seedData.js).
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
+import { formatChainage } from '@roadtrack/shared';
 import { createLogger } from '../lib/logger.js';
 import { toActor } from '../auth/service.js';
 import { createRfi, performAction } from '../rfi/service.js';
+import { revokeRfi } from '../rfi/revocation.js';
+import { uploadPlan } from '../rfi/reports.js';
 import { writeAudit } from './audit.js';
 import { CONFIG_LOCK, LOCK_TIMEOUT, TRANSACTION_LIMITS } from './transactions.js';
 import {
@@ -30,6 +33,9 @@ import {
   REFERENCE_AT,
   SAMPLE_RFIS,
   USERS,
+  DEMO_PLANS,
+  DEMO_REVOCATIONS,
+  DEMO_RFIS,
 } from './seedData.js';
 
 const SEED_ACTION = 'seed.create';
@@ -221,7 +227,19 @@ async function runStep(prisma, { def, pkg, layer, step, rfi }) {
   return prisma.rfi.findUnique({ where: { id: rfi.id } });
 }
 
-/** Creates a sample RFI if missing and walks it to APPROVED, resuming where it stopped. */
+/** How far an RFI has come in the workflow (decisions and revocations are all final stages). */
+const STAGE = Object.freeze({
+  DRAFT: 0,
+  SUBMITTED: 1,
+  SCHEDULED: 2,
+  INSPECTED: 3,
+  APPROVED: 4,
+  REJECTED: 4,
+  PARTLY_APPROVED: 4,
+  REVOKED: 4,
+});
+
+/** Creates a sample RFI if missing and walks it to its target status, resuming where it stopped. */
 async function seedRfi(prisma, def, ref, counts) {
   const pkg = ref.packages.get(def.package);
   const layer = ref.layers.get(def.layer);
@@ -240,19 +258,87 @@ async function seedRfi(prisma, def, ref, counts) {
       },
     },
   });
+  // walk to def.until (APPROVED by default): keep the steps up to that status
+  const target = def.until ?? 'APPROVED';
+  const lastStep = {
+    SUBMITTED: 'submit',
+    SCHEDULED: 'schedule',
+    INSPECTED: 'inspect',
+    APPROVED: 'approve',
+  }[target];
+  const planned = steps.slice(0, steps.findIndex((step) => step.action === lastStep) + 1);
   const current = rfi === null ? null : rfi.status;
-  const first = steps.findIndex((step) => step.from === current);
+  // at or past the target (e.g. approved, then revoked by the demo story): done
+  if (current !== null && STAGE[current] >= STAGE[target]) return;
+  const first = planned.findIndex((step) => step.from === current);
   if (first === -1) {
-    if (current === 'APPROVED') return; // already complete: nothing to do
     throw new Error(
       `seed: ${def.package}/${def.layer}/${def.serial} is ${current}; cannot continue the sample workflow`,
     );
   }
   if (rfi === null) counts.rfis += 1;
-  for (const step of steps.slice(first)) {
+  for (const step of planned.slice(first)) {
     rfi = await runStep(prisma, { def, pkg, layer, step, rfi });
     counts.steps += 1;
   }
+}
+
+/** The approved RFI of a demo revocation, revoked once (idempotent by its approval segment and range). */
+async function seedRevocation(prisma, def, ref, counts) {
+  const pkg = ref.packages.get(def.package);
+  const layer = ref.layers.get(def.layer);
+  const rfi = await prisma.rfi.findUnique({
+    where: {
+      packageId_layerId_serial_revision: {
+        packageId: pkg.id,
+        layerId: layer.id,
+        serial: def.serial,
+        revision: 0,
+      },
+    },
+    include: { segment: { include: { revocations: true } } },
+  });
+  if (rfi === null || rfi.segment === null) {
+    throw new Error(`seed: ${def.package}/${def.layer}/${def.serial} has no approval to revoke`);
+  }
+  if (rfi.segment.revocations.some((v) => v.startM === def.startM && v.endM === def.endM)) return;
+  await revokeRfi(
+    prisma,
+    {
+      actor: await actorOf(prisma, ref.users.get(def.engineer).id),
+      now: def.at,
+      requestId: `seed:${def.package}/${def.layer}/${def.serial}:revoke`,
+    },
+    {
+      rfiId: rfi.id,
+      expectedVersion: rfi.version,
+      payload: {
+        from: formatChainage(def.startM),
+        to: formatChainage(def.endM),
+        reason: def.reason,
+        labTestRef: def.labTestRef,
+      },
+    },
+  );
+  counts.revocations += 1;
+}
+
+/** A demo monthly plan, uploaded once per package by the project manager. */
+async function seedPlan(prisma, def, ref, counts) {
+  const pkg = ref.packages.get(def.package);
+  if ((await prisma.plan.count({ where: { packageId: pkg.id } })) > 0) return;
+  const pm = [...ref.users.values()].find((u) => u.role === 'PROJECT_MANAGER');
+  await uploadPlan(
+    prisma,
+    {
+      actor: await actorOf(prisma, pm.id),
+      now: def.uploadedAt,
+      requestId: `seed:${def.package}:plan`,
+    },
+    pkg.id,
+    { entries: def.entries },
+  );
+  counts.plans += 1;
 }
 
 /**
@@ -262,6 +348,8 @@ async function seedRfi(prisma, def, ref, counts) {
  * @param {Date} [options.now] clock of the reference data (default REFERENCE_AT)
  * @param {string} [options.password] password of new users (default DEFAULT_SEED_PASSWORD)
  * @param {{ info: Function }} [options.logger]
+ * @param {boolean} [options.demo] also load the demo story (DEMO_*: Variant B on
+ *   PKG-2, plans, waiting and stuck work); the CLI does unless SEED_DEMO=false
  * @returns {Promise<Record<string, number>>} how many rows of each kind were created
  */
 export async function seed({
@@ -269,6 +357,7 @@ export async function seed({
   now = REFERENCE_AT,
   password = DEFAULT_SEED_PASSWORD,
   logger = silentLogger,
+  demo = false,
 }) {
   assertNotProduction();
   if (typeof password !== 'string' || password === '') {
@@ -283,10 +372,17 @@ export async function seed({
     assignments: 0,
     rfis: 0,
     steps: 0,
+    revocations: 0,
+    plans: 0,
   };
   const ref = await seedReference(prisma, { now, password, counts });
   for (const def of SAMPLE_RFIS) {
     await seedRfi(prisma, def, ref, counts);
+  }
+  if (demo) {
+    for (const def of DEMO_RFIS) await seedRfi(prisma, def, ref, counts);
+    for (const def of DEMO_REVOCATIONS) await seedRevocation(prisma, def, ref, counts);
+    for (const def of DEMO_PLANS) await seedPlan(prisma, def, ref, counts);
   }
   logger.info({ created: counts }, 'seed finished');
   return counts;
@@ -308,6 +404,7 @@ async function main() {
         prisma,
         password: process.env.SEED_USER_PASSWORD || DEFAULT_SEED_PASSWORD,
         logger,
+        demo: process.env.SEED_DEMO !== 'false',
       });
     } finally {
       await prisma.$disconnect();
