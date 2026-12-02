@@ -11,7 +11,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 - **Planned (Mx):** designed and scheduled for milestone Mx.
 - **Stretch:** an optional item from the brief.
 
-*Last reviewed: M6b (2026-12-02).*
+*Last reviewed: M7 (2026-12-02).*
 
 ---
 
@@ -68,11 +68,11 @@ Every requirement of the brief, traced to design, code, tests and status.
 | R2c | **Two open or approved RFIs for the same layer may not overlap** | §9, BR-31, DB1/DB5/DB6 | `rules/noOverlapOnLayer.js`; exclusion `rfi_open_no_overlap`; triggers DB5, DB6 | `noOverlapOnLayer.test.js`, `constraints.rfi/approvals`, `concurrency.test.js`, `test/integration/rfi/*` | Done (API M4) |
 | R3 | **Partial approval**: approve part, reject the rest; the system **splits** the RFI; **the rejected part becomes a new revision** for the contractor | §8, BR-22, BR-32, C6 | `validatePartialApproval`, `splitLeftovers`, `planRevisionChildren`; DB3, DB10, DB18 | `revisions.test.js` (prefix, suffix, middle), `constraints.revisions`, `rfi/partial-approval.test.js` | Done for the API (M5: `POST /rfis/:id/partial-approve`); UI M8 |
 | R4a | **Progress from approvals**: km done per package and layer = total length of approved stretches, **counting overlaps once** | §10, BR-40, C3 | `coverage.js` (`kmDone`, union before measuring); SQL `rt_certified` | `coverage.test.js` (property tests), `crosscheck.*`, `rfi/partial-approval.test.js` | Partial: `GET /packages/:id/progress` done (M5, approved / at-risk / certified km per layer, as of any time); dashboard M9 |
-| R4b | **Strip view**: chainage across, layers down, coloured by status (approved, under inspection, rejected, not started) | §10, BR-43, C5, DEC-09 | `paint.js` (`paintStrip`) | `paint.test.js` | Partial: painting done (M1); API M7; SVG M9 |
-| R4c | **Clicking a stretch lists its RFIs** | §10 | – | – | Planned: API M7, UI M9 |
-| R5 | **Planned vs actual**: PM uploads a **monthly plan of km per layer**; dashboard shows **planned and actual cumulative km per layer over time** and **how many days each layer is behind** | §10, BR-42 | `plan`, `plan_entry` tables (one active plan, DB14) | `constraints.reference` | Planned: API M7, charts M9 |
-| R6a | **Stuck stretches**: layer approved **over 30 days ago** but the **next layer hasn't started** | §10, BR-41, C9, C10 (dev clock) | – | – | Planned (M7) |
-| R6b | **RFIs waiting more than 48 hours for inspection** | §10, BR-41 | `rfi.submitted_at`; `rfi_status_history` (M2) | – | Planned (M7) |
+| R4b | **Strip view**: chainage across, layers down, coloured by status (approved, under inspection, rejected, not started) | §10, BR-43, C5, DEC-09 | `paint.js` (`paintStrip`) | `paint.test.js`, `rfi/reports.test.js` | Partial: API done (M7: `GET /packages/:id/strip`, past dates from status history); SVG M9 |
+| R4c | **Clicking a stretch lists its RFIs** | §10 | `GET /rfis?packageId&layerId&from&to` (overlap filter) | `rfi/reports.test.js`, `rfi/list-detail.test.js` | Partial: API done (M7); UI M9 |
+| R5 | **Planned vs actual**: PM uploads a **monthly plan of km per layer**; dashboard shows **planned and actual cumulative km per layer over time** and **how many days each layer is behind** | §10, BR-42 | `plan`, `plan_entry` tables (one active plan, DB14) | `constraints.reference`, `planning.test.js`, `rfi/reports.test.js` | Partial: API done (M7: plan upload and versions, planned vs actual, days behind); charts M9 |
+| R6a | **Stuck stretches**: layer approved **over 30 days ago** but the **next layer hasn't started** | §10, BR-41, C9, C10 (dev clock) | `domain/stuck.js`, `GET /packages/:id/stuck`, `/admin/clock` | `stuck.test.js`, `rfi/reports.test.js` | Partial: API done (M7); UI M9 |
+| R6b | **RFIs waiting more than 48 hours for inspection** | §10, BR-41 | `waitingForInspection`, `GET /packages/:id/stuck` | `stuck.test.js`, `rfi/reports.test.js` | Partial: API done (M7); UI M9 |
 | R7 | **Two engineers at once**: only one succeeds, **the other sees a clear message** | §13, BR-13, BR-62 | `runPackageCommand` (package advisory lock, 5 s timeout), optimistic `version` (DB16: +1 per update), `mapDbError` | `concurrency.test.js`, `transactions.test.js` | Done for the API (M4: one succeeds, the other gets 409 STALE_RFI "Already approved by … at … IST"); UI message M8 |
 | R8a | **Audit trail**: every change records **who, what, old value, new value and when** | §14, BR-60 | `audit_log` (append-only, DB9, DB15), `writeAudit`; `rfi_status_history` (DB17); login and logout audited (M3) | `constraints.immutability`, `grants.test.js`, `transactions.test.js`, auth suite | Done for every M4 command (one audit row each, status history by trigger); later commands follow the same pattern |
 | R8b | **Tests for the chainage logic (gaps, overlaps, partial approval) and the state machine** | §17 | `chainage.test.js`, `intervals*.test.js`, `revisions.test.js`, `stateMachine.test.js` | coverage gate 100/95 % | Done (M1) |
@@ -90,7 +90,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 
 | ID | Stretch | Status |
 |---|---|---|
-| ST1 | **km done as on any past date** | Designed in (§12); as-of functions in domain and SQL (M1, M2); API M7, date picker M9 |
+| ST1 | **km done as on any past date** | API done (`?asOf=` on progress, strip, planned vs actual, stuck; M5–M7); date picker M9 |
 | ST2 | Weekly progress **PDF** per package | Stretch: decide in M10 |
 | ST3 | Export the strip view as **PNG** | Stretch: decide in M9/M10 |
 
@@ -108,7 +108,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 | VB3c | Ending a flag: **CLEARED** (lower layer re-certified; note), **REVOKED** (cascades), **SUPERSEDED** (automatic) | §11, BR-53–BR-56, DEC-12, DEC-14 | `checkClearFlag`, `checkResolveByRevoke`, `flagRevocationRanges`, `supersededFlags`; write-once resolution (DB9) | `cascade.test.js`, walkthrough T7–T14, `constraints.flags/invariants` | Done for the API (M6b: `POST /risk-flags/:id/clear`, `POST /risk-flags/:id/revoke`, flag list); UI M9 |
 | VB4 | **Progress drops to match**: certified km = approved − revoked − at-risk, as a **union, measured once**, on the revoked layer and every layer above | §10, §11, BR-40, C3 | `coverage.js` (`certified`, `progress`); `revocationImpact.kmImpactByLayer`; SQL `rt_certified` | `coverage.test.js`, walkthrough §11 table, `crosscheck.*` (SQL = domain), `rfi/revocation.test.js` (km per layer after each step) | Done for the API (progress endpoint reflects revocations, M5/M6a); dashboard M9 |
 | VB5 | **Impact preview** before confirming: flagged RFIs, affected drafts, km impact | §11, `GET /rfis/:id/revocation-impact` | `revocationImpact` (same plan for preview and command) | `cascade.test.js`, `rfi/revocation.test.js` | Done for the API (M6a); UI M9 |
-| VB6 | **History preserved**: progress reproducible as of any past date (before or after the revocation) | §12, BR-44, DEC-07 | as-of functions (domain and SQL); `rfi_status_history` | walkthrough §12 table, `crosscheck.walkthrough` (as-of) | Partial: domain and SQL done; API M7; replay M9 |
+| VB6 | **History preserved**: progress reproducible as of any past date (before or after the revocation) | §12, BR-44, DEC-07 | as-of functions (domain and SQL); `rfi_status_history` | walkthrough §12 table, `crosscheck.walkthrough` (as-of), `rfi/variant-b-walkthrough.test.js` (§12 through the API), `rfi/reports.test.js` (past-date strip) | Partial: API done (M6b–M7: `?asOf=` on progress and strip); replay UI M9 |
 | VB7 | Invariants always hold: no certified layer over an uncertified one (I-Stack); live work on uncertified ground is always flagged (I-Foundation) | §11 | `invariants.js`; DB19 at every commit | property simulation, `constraints.invariants`, `crosscheck.property` | Done (domain M1, database M2) |
 | VB8 | **Demonstrable end to end**: revoke → flags → km drop → resolve → recovery, in the API and the UI | §11 worked cascade | revoke, flag clear and revoke endpoints, progress | `rfi/variant-b-walkthrough.test.js` (T1–T15 and §12 through the API) | Partial: API done (M6b); UI and demo script M9; recording M10 |
 

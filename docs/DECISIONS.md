@@ -376,3 +376,21 @@ Decisions taken while implementing the architecture, and the questions still ope
   - **No automatic clearing.** Re-approving a lower layer never clears upper flags (BR-56): an engineer clears them bottom-up.
 - **Proof.** `rfi/variant-b-walkthrough.test.js` replays §11 T1–T14 through the API on PKG-2. The km figures match the documented table at every step. T15 approves the DBM rework and recovers the starting .500/.500/.400, and the §12 as-of table is reproduced.
 - **Milestone.** M6b.
+
+## DEC-35 — Reports and the development clock (M7)
+- **Decision — IMPLEMENTED (M7).** Every report reads one package in one snapshot read and computes with the pure domain. Code: `apps/api/src/rfi/reports.js`, `domain/planning.js`, `domain/stuck.js`, `lib/devClock.js`, `routes/admin.js`.
+  - **Strip view.** `GET /packages/:id/strip?asOf=` uses `paintStrip` (DEC-09 priority). RFI statuses come from `rfi_status_history` as of T, the last transition at or before T, so past-date strips are exact (DEC-07). Clicking a stretch is the existing `GET /rfis?packageId&layerId&from&to` overlap filter.
+  - **Plans.** `POST /packages/:id/plans { entries: [{ layer, month: 'YYYY-MM', plannedKm }] }` is for the project manager. Values are monthly increments, stored in whole metres. A new version deactivates the previous one, which is kept; one active plan per package (DB14). `GET /packages/:id/plans` returns the active plan and every version.
+  - **Planned vs actual.** `GET /packages/:id/planned-vs-actual?asOf=` gives, per layer and month:
+    - planned km and cumulative planned km;
+    - actual cumulative km, which is certified km as of the month end (or as of `asOf` in the current month);
+    - planned to date, actual, and days behind.
+    Months are calendar months in IST. The planned curve is linear within a month. Days behind is `now −` the moment the curve reached the actual km, and 0 when on or ahead of plan.
+  - **Stuck stretches.** `GET /packages/:id/stuck?asOf=`:
+    - (a) certified metres whose covering approval is over 30 days old and where no live next-layer RFI has started (drafts, rejected and revoked RFIs don't count; the top layer is excluded);
+    - (b) SUBMITTED or SCHEDULED RFIs submitted more than 48 h ago.
+  - **Development clock (C10).** `/admin/clock` is for admins (`GET`; `POST { now }` or `{ advanceHours }`).
+    - It moves forward only (409 otherwise), because history must never go back. Each move is audited.
+    - Commands and reports use it; sessions keep real time.
+    - `server.js` creates it only outside production, and the route is mounted only when it exists (BR-63).
+- **Milestone.** M7.
