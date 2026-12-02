@@ -14,6 +14,14 @@ import { canViewPackage } from '../domain/access.js';
 import { requireAuth } from '../middleware/auth.js';
 import { scopeFilter } from '../auth/scope.js';
 import { packageProgress } from '../rfi/progress.js';
+import {
+  isMonth,
+  plannedVsActual,
+  plansOf,
+  stripView,
+  stuckReport,
+  uploadPlan,
+} from '../rfi/reports.js';
 
 const PACKAGE_FIELDS = Object.freeze({
   id: true,
@@ -75,6 +83,71 @@ export function packagesRouter({ prisma, auth, clock = auth.now }) {
       asOf: result.asOf,
       layers: result.layers,
     });
+  });
+
+  const asOfOf = (req) => {
+    const { asOf } = parseInput(progressQuery, req.query);
+    return asOf === undefined ? clock() : new Date(asOf);
+  };
+  const noStore = (res) => res.set('Cache-Control', 'no-store');
+
+  // strip view (chainage x layers, coloured); click a stretch: GET /rfis?packageId&layerId&from&to
+  router.get('/:id/strip', async (req, res) => {
+    const { id } = parseInput(idSchema, req.params);
+    noStore(res).json({ strip: await stripView(prisma, req.session.actor, id, asOfOf(req)) });
+  });
+
+  router.get('/:id/planned-vs-actual', async (req, res) => {
+    const { id } = parseInput(idSchema, req.params);
+    noStore(res).json(await plannedVsActual(prisma, req.session.actor, id, asOfOf(req)));
+  });
+
+  router.get('/:id/stuck', async (req, res) => {
+    const { id } = parseInput(idSchema, req.params);
+    noStore(res).json(await stuckReport(prisma, req.session.actor, id, asOfOf(req)));
+  });
+
+  router.get('/:id/plans', async (req, res) => {
+    const { id } = parseInput(idSchema, req.params);
+    res.json(await plansOf(prisma, req.session.actor, id));
+  });
+
+  const planSchema = z
+    .object({
+      entries: z
+        .array(
+          z
+            .object({
+              layer: z.string().min(1).max(40),
+              month: z.string().refine(isMonth, 'month must be YYYY-MM'),
+              plannedKm: z
+                .number()
+                .min(0)
+                .max(20)
+                .refine(
+                  (v) =>
+                    Number.isInteger(Math.round(v * 1000)) &&
+                    Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-6,
+                  'plannedKm has at most 3 decimals (whole metres)',
+                ),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(1000),
+    })
+    .strict();
+
+  router.post('/:id/plans', async (req, res) => {
+    const { id } = parseInput(idSchema, req.params);
+    const body = parseInput(planSchema, req.body);
+    await uploadPlan(
+      prisma,
+      { actor: req.session.actor, now: clock(), requestId: req.id },
+      id,
+      body,
+    );
+    res.status(201).json(await plansOf(prisma, req.session.actor, id));
   });
 
   return router;

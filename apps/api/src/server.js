@@ -4,6 +4,7 @@ import { createDb } from './lib/db.js';
 import { createPrisma } from './db/client.js';
 import { createAuthConfig } from './auth/config.js';
 import { createApp } from './app.js';
+import { createDevClock } from './lib/devClock.js';
 
 // Fails fast (and exits) on invalid configuration, including a weak or
 // default JWT_SECRET in production (config/env.js).
@@ -16,7 +17,17 @@ const auth = createAuthConfig({
   production: env.NODE_ENV === 'production',
   allowedOrigins: env.ALLOWED_ORIGINS,
 });
-const app = createApp({ db, prisma, auth, logger, version: env.APP_VERSION });
+// The development clock (C10) never exists in production (BR-63).
+const devClock = env.NODE_ENV === 'production' ? undefined : createDevClock();
+const app = createApp({
+  db,
+  prisma,
+  auth,
+  logger,
+  version: env.APP_VERSION,
+  clock: devClock?.now,
+  devClock,
+});
 
 const server = app.listen(env.PORT, () => {
   logger.info(

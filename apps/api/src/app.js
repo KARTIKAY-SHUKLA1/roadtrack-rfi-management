@@ -12,6 +12,7 @@ import { authRouter } from './routes/auth.js';
 import { packagesRouter } from './routes/packages.js';
 import { rfisRouter } from './routes/rfis.js';
 import { riskFlagsRouter } from './routes/riskFlags.js';
+import { adminRouter } from './routes/admin.js';
 
 /**
  * Builds the Express application. Dependencies are injected so tests can
@@ -26,11 +27,13 @@ import { riskFlagsRouter } from './routes/riskFlags.js';
  *   routes, 404, error envelope
  *
  * @param {{ db: object, prisma: object, auth: object, logger: object, version?: string,
- *   clock?: () => Date }} deps
+ *   clock?: () => Date, devClock?: object }} deps
+ *   devClock: development clock (lib/devClock.js); its /admin/clock route is
+ *   mounted only when given, and server.js never gives it in production
  *   auth: from createAuthConfig (auth/config.js); clock: the command clock
  *   (defaults to the auth clock; the development clock override arrives in M7)
  */
-export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock }) {
+export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock, devClock }) {
   if (auth === null || typeof auth !== 'object') {
     throw new TypeError('createApp: auth configuration is required');
   }
@@ -62,6 +65,8 @@ export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock }
   app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth, clock: now }));
   app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: now }));
   app.use(`${API_PREFIX}/risk-flags`, riskFlagsRouter({ prisma, auth, clock: now }));
+  // development clock (C10): mounted only when one exists, never in production
+  if (devClock) app.use(`${API_PREFIX}/admin`, adminRouter({ prisma, auth, devClock }));
 
   app.use(notFound());
   app.use(errorHandler({ logger }));

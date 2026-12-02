@@ -40,3 +40,13 @@ export {
 } from './invariants.js';
 export { STRIP_PRIORITY, paintRanges, paintStrip } from './paint.js';
 export { isContractorOf, isAssignedTo, canViewPackage } from './access.js';
+export {
+  isMonth,
+  monthStart,
+  nextMonth,
+  monthOf,
+  plannedCumulativeAt,
+  dateReaching,
+  daysBehind,
+} from './planning.js';
+export { stuckStretches, waitingForInspection } from './stuck.js';
