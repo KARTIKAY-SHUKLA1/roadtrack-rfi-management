@@ -37,6 +37,7 @@ const SUMMARY_KEYS = [
 const DETAIL_KEYS = [
   ...SUMMARY_KEYS,
   'description',
+  'flags',
   'parentId',
   'rootId',
   'originRevocationId',
@@ -217,6 +218,7 @@ describe.skipIf(!TEST_URL)('RFI list and detail', () => {
       const d = res.body.rfi;
       expect(Object.keys(d).sort()).toEqual(DETAIL_KEYS);
       expect(Object.keys(d.createdBy).sort()).toEqual(['id', 'name']);
+      expect(d.flags).toEqual([]); // risk flags of this RFI (M6b); none here
       expect(Object.keys(d.approval).sort()).toEqual([
         'approvedAt',
         'approvedBy',

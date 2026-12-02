@@ -11,6 +11,7 @@ import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { packagesRouter } from './routes/packages.js';
 import { rfisRouter } from './routes/rfis.js';
+import { riskFlagsRouter } from './routes/riskFlags.js';
 
 /**
  * Builds the Express application. Dependencies are injected so tests can
@@ -60,6 +61,7 @@ export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock }
   const now = clock ?? auth.now;
   app.use(`${API_PREFIX}/packages`, packagesRouter({ prisma, auth, clock: now }));
   app.use(`${API_PREFIX}/rfis`, rfisRouter({ prisma, auth, clock: now }));
+  app.use(`${API_PREFIX}/risk-flags`, riskFlagsRouter({ prisma, auth, clock: now }));
 
   app.use(notFound());
   app.use(errorHandler({ logger }));

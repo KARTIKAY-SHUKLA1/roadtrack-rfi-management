@@ -9,6 +9,7 @@ import { canViewPackage } from '../domain/access.js';
 import { formatRfiNumber } from '../domain/revisions.js';
 import { toDomainPackage, toDomainRfi } from './state.js';
 import { scopeFilter } from '../auth/scope.js';
+import { listFlags } from './flags.js';
 
 const iso = (date) => (date === null || date === undefined ? null : date.toISOString());
 const person = (user) => (user ? { id: user.id, name: user.name } : null);
@@ -127,6 +128,7 @@ export async function getRfiDetail(prisma, actor, rfiId) {
       at: iso(h.changedAt),
       by: person(h.changedBy),
     })),
+    flags: await listFlags(prisma, actor, { rfiId: row.id }),
     allowedActions: actionsNow(row, tree, actor, pkg),
   };
 }
