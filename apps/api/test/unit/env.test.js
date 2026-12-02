@@ -140,3 +140,13 @@ describe('loadEnv: JWT secret and origins (ARCHITECTURE §15, M3)', () => {
     expect(env.NODE_ENV).toBe('development');
   });
 });
+
+describe('loadEnv: TRUST_PROXY (deployment behind other proxies)', () => {
+  it('defaults to the nginx hop and accepts a hop count or a list', () => {
+    expect(loadEnv(base).TRUST_PROXY).toBe('loopback, uniquelocal');
+    expect(loadEnv({ ...base, TRUST_PROXY: '2' }).TRUST_PROXY).toBe(2);
+    expect(loadEnv({ ...base, TRUST_PROXY: 'loopback, 10.0.0.0/8' }).TRUST_PROXY).toBe(
+      'loopback, 10.0.0.0/8',
+    );
+  });
+});

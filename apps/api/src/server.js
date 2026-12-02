@@ -27,6 +27,7 @@ const app = createApp({
   version: env.APP_VERSION,
   clock: devClock?.now,
   devClock,
+  trustProxy: env.TRUST_PROXY,
 });
 
 const server = app.listen(env.PORT, () => {

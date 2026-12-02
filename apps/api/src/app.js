@@ -35,14 +35,24 @@ import { auditRouter } from './routes/audit.js';
  *   auth: from createAuthConfig (auth/config.js); clock: the command clock
  *   (defaults to the auth clock; the development clock override arrives in M7)
  */
-export function createApp({ db, prisma, auth, logger, version = '0.1.0', clock, devClock }) {
+export function createApp({
+  db,
+  prisma,
+  auth,
+  logger,
+  version = '0.1.0',
+  clock,
+  devClock,
+  trustProxy = 'loopback, uniquelocal',
+}) {
   if (auth === null || typeof auth !== 'object') {
     throw new TypeError('createApp: auth configuration is required');
   }
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 'loopback, uniquelocal'); // behind the nginx reverse proxy
+  // which reverse proxies may set X-Forwarded-For (nginx in Docker; TRUST_PROXY elsewhere)
+  app.set('trust proxy', trustProxy);
 
   app.use(requestId());
   app.use(
