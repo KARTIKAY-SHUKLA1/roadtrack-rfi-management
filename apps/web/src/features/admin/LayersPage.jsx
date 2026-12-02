@@ -46,7 +46,7 @@ function OrderEditor({ layers, frozen }) {
         {order.map((layer, i) => (
           <li key={layer.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <div className="flex items-center gap-3">
-              <span className="w-6 text-right text-xs tabular-nums text-slate-400">{i + 1}</span>
+              <span className="w-6 text-right text-xs tabular-nums text-slate-500">{i + 1}</span>
               <span className="font-medium text-slate-900">{layer.name}</span>
               <span className="font-mono text-xs text-slate-500">{layer.code}</span>
             </div>

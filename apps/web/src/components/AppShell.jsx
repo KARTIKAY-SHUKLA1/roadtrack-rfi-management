@@ -21,7 +21,7 @@ function RiskFlagsNavLink({ showCount }) {
       Risk flags
       {count > 0 && ' '}
       {count > 0 && (
-        <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-orange-500 px-1.5 text-xs font-semibold text-white">
+        <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-orange-700 px-1.5 text-xs font-semibold text-white">
           {count}
           <span className="sr-only"> open</span>
         </span>

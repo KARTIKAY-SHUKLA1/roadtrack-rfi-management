@@ -128,7 +128,7 @@ function RfiForm({ mode, initial, packages, layers, onSave, saving, error, cance
         </Button>
         <Link
           to={cancelTo}
-          className="ml-auto self-center text-sm text-slate-600 underline-offset-2 hover:underline"
+          className="ml-auto self-center text-sm text-slate-600 underline underline-offset-2 hover:decoration-2"
         >
           Cancel
         </Link>

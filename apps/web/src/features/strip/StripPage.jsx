@@ -210,7 +210,7 @@ function StretchPanel({ packageId, stretch, onClose }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Link
                     to={`/rfis/${rfi.id}`}
-                    className="font-mono text-xs font-medium text-sky-800 underline-offset-2 hover:underline"
+                    className="font-mono text-xs font-medium text-sky-800 underline underline-offset-2 hover:decoration-2"
                   >
                     {rfi.number}
                   </Link>
@@ -225,7 +225,7 @@ function StretchPanel({ packageId, stretch, onClose }) {
         )}
         <Link
           to={`/rfis${toQueryString({ packageId, layerId: stretch.layerId, from: stretch.from, to: stretch.to })}`}
-          className="inline-block text-sm text-sky-800 underline-offset-2 hover:underline"
+          className="inline-block text-sm text-sky-800 underline underline-offset-2 hover:decoration-2"
         >
           Open in the RFI list
         </Link>
@@ -236,7 +236,7 @@ function StretchPanel({ packageId, stretch, onClose }) {
 
 function StripTable({ rows, win }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="min-w-full text-xs">
         <caption className="sr-only">Strip view as a table</caption>
         <thead className="text-left text-slate-500">

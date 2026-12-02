@@ -100,7 +100,7 @@ export function RiskFlagsPage() {
             : 'Try another filter.'}
         </EmptyState>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-xs">
+        <div className="relative overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-xs">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <caption className="sr-only">Risk flags</caption>
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -138,7 +138,7 @@ export function RiskFlagsPage() {
                       <td className="whitespace-nowrap px-4 py-3">
                         <Link
                           to={`/rfis/${flag.rfi.id}`}
-                          className="font-mono text-xs font-medium text-sky-800 underline-offset-2 hover:underline"
+                          className="font-mono text-xs font-medium text-sky-800 underline underline-offset-2 hover:decoration-2"
                         >
                           {flag.rfi.number}
                         </Link>

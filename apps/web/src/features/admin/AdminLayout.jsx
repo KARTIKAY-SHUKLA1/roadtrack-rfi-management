@@ -24,7 +24,10 @@ export function AdminLayout() {
         title="Administration"
         subtitle="Users, companies, packages and the layer order."
       />
-      <nav aria-label="Administration" className="mb-6 overflow-x-auto border-b border-slate-200">
+      <nav
+        aria-label="Administration"
+        className="mb-6 relative overflow-x-auto border-b border-slate-200"
+      >
         <ul className="flex gap-1">
           {SECTIONS.map((s) => (
             <li key={s.to}>

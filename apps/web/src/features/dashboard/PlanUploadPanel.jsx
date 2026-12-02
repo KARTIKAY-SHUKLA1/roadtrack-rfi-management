@@ -150,7 +150,7 @@ export function PlanUploadPanel({ packageId, layers }) {
           </div>
           <SuccessNote>{done}</SuccessNote>
           <ErrorAlert error={upload.error} title="The plan was not accepted" />
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="min-w-full text-sm">
               <caption className="sr-only">Plan entries</caption>
               <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">

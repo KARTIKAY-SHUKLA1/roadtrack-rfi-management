@@ -60,7 +60,7 @@ function ImpactPreview({ impact }) {
                 key={`${f.rfi.id}-${f.range.start}`}
                 className="flex flex-wrap items-center gap-2 rounded border border-orange-300 bg-orange-50 px-2 py-1"
               >
-                <span className="rounded-full bg-orange-500 px-2 py-0.5 text-xs font-medium text-white">
+                <span className="rounded-full bg-orange-700 px-2 py-0.5 text-xs font-medium text-white">
                   At risk
                 </span>
                 <span className="font-mono text-xs">{f.rfi.number}</span>

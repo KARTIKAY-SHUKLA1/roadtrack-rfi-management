@@ -2,7 +2,7 @@ import { useId } from 'react';
 
 const CONTROL =
   'block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 shadow-xs ' +
-  'placeholder:text-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-sky-600 ' +
+  'placeholder:text-slate-500 focus:outline-2 focus:outline-offset-0 focus:outline-sky-600 ' +
   'disabled:bg-slate-100 disabled:text-slate-500';
 
 const border = (error) => (error ? 'border-rose-500' : 'border-slate-300');

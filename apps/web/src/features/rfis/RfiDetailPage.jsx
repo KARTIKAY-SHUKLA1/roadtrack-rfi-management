@@ -43,7 +43,7 @@ function Facts({ rfi }) {
           {rfi.description ? (
             <span className="whitespace-pre-wrap">{rfi.description}</span>
           ) : (
-            <span className="text-slate-400">None</span>
+            <span className="text-slate-500">None</span>
           )}
         </Fact>
         <Fact label="Raised">{who(rfi.createdBy, rfi.createdAt)}</Fact>
@@ -106,12 +106,12 @@ function Revisions({ rfi }) {
                   ) : (
                     <Link
                       to={`/rfis/${r.id}`}
-                      className="font-mono text-xs text-sky-800 underline-offset-2 hover:underline"
+                      className="font-mono text-xs text-sky-800 underline underline-offset-2 hover:decoration-2"
                     >
                       {r.number}
                     </Link>
                   )}
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     {r.chainage.from} – {r.chainage.to} · {ORIGIN_LABEL[r.origin] ?? r.origin}
                   </p>
                 </div>
@@ -142,7 +142,7 @@ function Timeline({ rfi }) {
                 {t.fromStatus ? (
                   <>
                     <StatusBadge status={t.fromStatus} />
-                    <span aria-label="to" className="text-slate-400">
+                    <span aria-label="to" className="text-slate-500">
                       →
                     </span>
                   </>
@@ -172,7 +172,7 @@ function Flags({ rfi }) {
       id="flags"
       actions={
         open > 0 && (
-          <span className="rounded-full bg-orange-500 px-2 py-0.5 text-xs font-medium text-white">
+          <span className="rounded-full bg-orange-700 px-2 py-0.5 text-xs font-medium text-white">
             {open} open
           </span>
         )
@@ -213,7 +213,7 @@ function Flags({ rfi }) {
                   </span>
                   {f.cause.labTestRef && ` (lab test ${f.cause.labTestRef})`}: {f.cause.reason}
                 </p>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-600">
                   Raised {formatDateTime(f.raisedAt)}
                   {f.resolvedAt &&
                     ` · ${f.resolution?.toLowerCase() ?? 'resolved'} ${formatDateTime(f.resolvedAt)}${f.resolvedBy ? ` by ${f.resolvedBy.name}` : ''}`}
@@ -276,10 +276,10 @@ export function RfiDetailPage() {
   return (
     <article aria-labelledby="rfi-heading">
       <nav aria-label="Breadcrumb" className="mb-3 text-sm">
-        <Link to="/rfis" className="text-sky-700 underline-offset-2 hover:underline">
+        <Link to="/rfis" className="text-sky-700 underline underline-offset-2 hover:decoration-2">
           RFIs
         </Link>
-        <span aria-hidden="true" className="mx-2 text-slate-400">
+        <span aria-hidden="true" className="mx-2 text-slate-500">
           /
         </span>
         <span className="text-slate-500">{rfi.number}</span>
@@ -292,7 +292,7 @@ export function RfiDetailPage() {
             </h1>
             <StatusBadge status={rfi.status} />
             {query.isFetching && (
-              <span className="text-xs text-slate-400" aria-live="polite">
+              <span className="text-xs text-slate-500" aria-live="polite">
                 Refreshing…
               </span>
             )}

@@ -20,7 +20,7 @@ export function HealthBadge() {
     >
       <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
       {badge.label}
-      {health.version && <span className="opacity-70">v{health.version}</span>}
+      {health.version && <span>v{health.version}</span>}
     </div>
   );
 }

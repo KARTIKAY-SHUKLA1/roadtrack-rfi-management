@@ -39,7 +39,7 @@ function KmCard({ layer, totalKm }) {
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-900">{layer.name}</h3>
         {atRisk && (
-          <span className="rounded-full bg-orange-500 px-2 py-0.5 text-xs font-medium text-white">
+          <span className="rounded-full bg-orange-700 px-2 py-0.5 text-xs font-medium text-white">
             ⚠ At risk
           </span>
         )}
@@ -181,7 +181,7 @@ const TD = 'px-3 py-2';
 
 function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <Card title={`Stuck stretches (${stuck.stuckStretches.length})`} id="stuck">
         <p className="mb-3 text-xs text-slate-500">
           Approved on one layer, but the next layer has not started on it.
@@ -189,7 +189,7 @@ function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
         {stuck.stuckStretches.length === 0 ? (
           <EmptyState title="Nothing is stuck" />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <caption className="sr-only">Stuck stretches</caption>
               <thead>
@@ -215,7 +215,7 @@ function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
                 {stuck.stuckStretches.map((s) => (
                   <tr key={`${s.layer}-${s.range.start}`}>
                     <td className={TD}>
-                      {nameOf(s.layer)} <span className="text-slate-400">→</span>{' '}
+                      {nameOf(s.layer)} <span className="text-slate-500">→</span>{' '}
                       {nameOf(s.nextLayer)}
                     </td>
                     <td className={`${TD} whitespace-nowrap font-mono text-xs`}>
@@ -230,7 +230,7 @@ function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
                     </td>
                     <td className={TD}>
                       <Link
-                        className="whitespace-nowrap text-sky-800 underline-offset-2 hover:underline"
+                        className="whitespace-nowrap text-sky-800 underline underline-offset-2 hover:decoration-2"
                         to={`/rfis${toQueryString({ packageId, layerId: layerIdOf(s.layer), from: s.from, to: s.to })}`}
                       >
                         View RFIs
@@ -253,7 +253,7 @@ function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
         {stuck.waitingForInspection.length === 0 ? (
           <EmptyState title="No RFI has waited over 48 hours" />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <caption className="sr-only">RFIs waiting over 48 hours for inspection</caption>
               <thead>
@@ -278,7 +278,7 @@ function StuckSection({ stuck, packageId, layerIdOf, nameOf }) {
                     <td className={`${TD} whitespace-nowrap`}>
                       <Link
                         to={`/rfis/${w.rfiId}`}
-                        className="font-mono text-xs font-medium text-sky-800 underline-offset-2 hover:underline"
+                        className="font-mono text-xs font-medium text-sky-800 underline underline-offset-2 hover:decoration-2"
                       >
                         {w.number}
                       </Link>

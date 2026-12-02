@@ -98,7 +98,7 @@ export function Changes({ oldValue, newValue }) {
               ) : (
                 <>
                   <span className="text-slate-500">{show(before[key])}</span>
-                  <span aria-label="changed to" className="mx-1 text-slate-400">
+                  <span aria-label="changed to" className="mx-1 text-slate-500">
                     →
                   </span>
                   <span className="font-medium">{show(after[key])}</span>
@@ -120,7 +120,7 @@ function EntityLink({ entry }) {
     return (
       <Link
         to={`/rfis/${id}`}
-        className="text-sky-800 underline-offset-2 hover:underline"
+        className="text-sky-800 underline underline-offset-2 hover:decoration-2"
         title={id}
       >
         {text}
@@ -183,7 +183,7 @@ export function AuditEntries({ query, showEntity = false, emptyText = 'No audit 
                 </p>
               )}
               {e.requestId && (
-                <p className="font-mono text-[11px] text-slate-400">request {e.requestId}</p>
+                <p className="font-mono text-[11px] text-slate-500">request {e.requestId}</p>
               )}
             </div>
           </li>

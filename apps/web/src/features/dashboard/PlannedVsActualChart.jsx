@@ -202,7 +202,7 @@ export function LayerChart({ layer, name, yMax, currentMonth }) {
 /** The table alternative of all layers' charts. */
 export function PlannedVsActualTable({ layers, nameOf }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="min-w-full text-xs">
         <caption className="sr-only">Planned and actual cumulative km per layer and month</caption>
         <thead className="text-left text-slate-500">

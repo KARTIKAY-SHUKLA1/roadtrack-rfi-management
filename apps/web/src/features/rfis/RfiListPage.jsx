@@ -111,7 +111,7 @@ function FilterForm({ initial, packages, layers, onApply }) {
 function RfiTable({ rfis }) {
   const navigate = useNavigate();
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-xs">
+    <div className="relative overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-xs">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
         <caption className="sr-only">RFIs matching the filters</caption>
         <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -147,7 +147,7 @@ function RfiTable({ rfis }) {
                 <Link
                   to={`/rfis/${rfi.id}`}
                   onClick={(e) => e.stopPropagation()}
-                  className="font-medium text-sky-800 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-sky-600"
+                  className="font-medium text-sky-800 underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-sky-600"
                 >
                   {rfi.number}
                 </Link>
