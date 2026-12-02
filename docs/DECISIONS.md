@@ -133,7 +133,7 @@ Decisions taken while implementing the architecture, and the questions still ope
 
 ## DEC-12 — Multi-piece REVOKE resolution
 - **Context.** Resolving a flag by REVOKE revokes `flag ∩ effective approval` (`flagRevocationRanges`). If the approval has a revoked hole inside the flag, that is two ranges, but a revocation covers one contiguous range. `revocationImpact` with `source: FLAG_RESOLUTION` resolves the source flag in the **first** revocation, which would leave the second piece's metres unprotected (an I-Foundation breach) if the caller stopped there.
-- **Decision — DECIDED and IMPLEMENTED (M6a): atomic.** `resolveFlagByRevoke` (apps/api/src/rfi/revocation.js) revokes **every** piece of `flag ∩ effective approval` in one transaction, all with the same `operation_id` and `source_flag_id`. Each piece is planned by `revocationImpact` on the state left by the previous piece, cascades upward and gets its own rework draft (DB12). The source flag stays open until the last piece, which resolves it REVOKED, so no metre is ever left unprotected. Refusing such resolutions was rejected: it would leave the engineer no way to end the flag. Proven by `rfi/revocation.test.js` ("DEC-12"). M6b adds the endpoint.
+- **Decision — DECIDED and IMPLEMENTED (M6a): atomic.** `resolveFlagByRevoke` (apps/api/src/rfi/revocation.js) revokes **every** piece of `flag ∩ effective approval` in one transaction, all with the same `operation_id` and `source_flag_id`. Each piece is planned by `revocationImpact` on the state left by the previous piece, cascades upward and gets its own rework draft (DB12). The source flag stays open until the last piece, which resolves it REVOKED, so no metre is ever left unprotected. Refusing such resolutions was rejected: it would leave the engineer no way to end the flag. Proven by `rfi/revocation.test.js` ("DEC-12"). Its endpoint is `POST /risk-flags/:id/revoke` (M6b).
 - **M2 backstop.** The commit-time I-Foundation check (DB19, [DEC-22](#dec-22--database-backstops-beyond-db1db15)) refuses a transaction that resolves the source flag while leaving the second piece unprotected, so the unsafe half-done case cannot be stored. `revocation.operation_id` groups the pieces revoked by one command.
 - **Milestone.** M6a.
 
@@ -363,3 +363,16 @@ Decisions taken while implementing the architecture, and the questions still ope
   - **Progress.** Progress drops with no extra code: `/packages/:id/progress` derives it from the new facts.
   - **Query strings.** Chainage text in query strings must be URL-encoded (`+` is `%2B`).
 - **Milestone.** M6a.
+
+## DEC-34 — Ending risk flags: the recovery workflow (M6b)
+- **Decision — IMPLEMENTED (M6b)**, in `apps/api/src/rfi/flags.js` and `routes/riskFlags.js`.
+  - **Clear.** `POST /risk-flags/:id/clear { note }`, by an engineer assigned to the package.
+    - It uses the domain guard `checkClearFlag` (BR-53): the **directly lower** layer must be certified over the flag's live part, and a note is required.
+    - Refusals: 422 `CLEAR_GUARD` naming the stretches still not approved or still at risk, e.g. *"Cannot clear: WMM approval at risk on 10+300 to 10+400"*; 400 without a note; 409 if the flag already ended; 403 for another role; 404 out of scope.
+    - The guard is checked before the note: a clear refused for both gets 422 and lists both problems.
+    - Flags have no version. The package lock plus write-once resolution make a second clear a 409.
+  - **Revoke.** `POST /risk-flags/:id/revoke { expectedVersion, reason }`, where `expectedVersion` is the flagged RFI's version. It runs `resolveFlagByRevoke` (DEC-12): every piece of the flagged approval under the flag is revoked atomically, cascading upward, and the flag ends REVOKED. Only approved RFIs can be revoked (409 otherwise, BR-54).
+  - **Reading flags.** `GET /risk-flags?packageId&rfiId&open` and `GET /risk-flags/:id` are scoped like packages. Each flag carries its cause: the revocation's layer, range, reason, lab reference and time. The RFI detail now includes its flags (`flags`).
+  - **No automatic clearing.** Re-approving a lower layer never clears upper flags (BR-56): an engineer clears them bottom-up.
+- **Proof.** `rfi/variant-b-walkthrough.test.js` replays §11 T1–T14 through the API on PKG-2. The km figures match the documented table at every step. T15 approves the DBM rework and recovers the starting .500/.500/.400, and the §12 as-of table is reproduced.
+- **Milestone.** M6b.
