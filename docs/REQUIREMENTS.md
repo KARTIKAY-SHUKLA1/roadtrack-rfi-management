@@ -11,7 +11,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 - **Planned (Mx):** designed and scheduled for milestone Mx.
 - **Stretch:** an optional item from the brief.
 
-*Last reviewed: M7 (2026-12-02).*
+*Last reviewed: M8 (2026-12-02).*
 
 ---
 
@@ -52,10 +52,10 @@ Every requirement of the brief, traced to design, code, tests and status.
 
 | ID | Requirement (brief) | Design | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| U1 | **Contractor** raises an RFI for a package, layer and chainage range (e.g. 12+000 to 12+500), **corrects rejected work and resubmits** | §7, §8 | domain: `stateMachine.js` (create, edit, submit, revise), `revisions.js`; database: `rfi`, DB3, DB11, DB16 | `stateMachine.test.js`, `revisions.test.js`, `constraints.rfi/revisions` | Partial: domain, database and API done (M4: create, edit, submit, revise); UI in M8 |
-| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Done for the API (M4–M5: schedule, inspect, approve, reject, partial approval); UI M8 |
+| U1 | **Contractor** raises an RFI for a package, layer and chainage range (e.g. 12+000 to 12+500), **corrects rejected work and resubmits** | §7, §8 | domain: `stateMachine.js` (create, edit, submit, revise), `revisions.js`; database: `rfi`, DB3, DB11, DB16 | `stateMachine.test.js`, `revisions.test.js`, `constraints.rfi/revisions` | Done (API M4, UI M8: raise/edit/submit/revise screens) |
+| U2 | **Engineer** schedules, inspects, then **approves, rejects or approves part** of the range | §7, §8 | `stateMachine.js`, `revisions.js` (partial split); database DB4, DB18 | as above, `constraints.approvals` | Done (API M4–M5, UI M8: action panel incl. partial approval with approved/leftover preview) |
 | U3 | **Project manager** loads the monthly plan and watches the dashboard | §10 "Planned vs actual" | tables `plan`, `plan_entry` (M2) | `constraints.reference` (plans) | Planned: API M7, UI M9 |
-| U4 | **Admin** sets up **packages (each 20 km, 0+000 to 20+000), the layer order and users** | §5 (package bounds CHECK, layer freeze), §16 `/admin/*` | database ready (M2): bounds enforced, layer order frozen once RFIs exist; `runConfigCommand`; password hashing and 409 `CONFLICT` for duplicates (M3) | `constraints.reference`, `env`/auth tests | Partial: admin API done (M8, DEC-36: users, companies, projects, 20 km packages, engineer assignments, layer order frozen once RFIs exist; `admin/admin.test.js`); screens M8 |
+| U4 | **Admin** sets up **packages (each 20 km, 0+000 to 20+000), the layer order and users** | §5 (package bounds CHECK, layer freeze), §16 `/admin/*` | database ready (M2): bounds enforced, layer order frozen once RFIs exist; `runConfigCommand`; password hashing and 409 `CONFLICT` for duplicates (M3) | `constraints.reference`, `env`/auth tests | Done (M8, DEC-36/37: admin API and screens for users, companies, projects, 20 km packages, engineer assignments, layer order frozen once RFIs exist; `admin/admin.test.js`, web `admin.test.jsx`) |
 | U5 | **Status flow** Draft → Submitted → Scheduled → Inspected → Approved / Rejected / Partly approved; a rejected RFI is resubmitted as **a revision of the same number** (`PKG-1/GSB/0042/R1`) | §7, §8 | `TRANSITIONS`, `formatRfiNumber`, `nextRevisionNumbers`; DB16, DB14 `rfi_number_key` | `stateMachine.test.js` (every status × action × role), `revisions.test.js`, `test/integration/rfi/*` | Done for the API (M4); UI M8 |
 
 ### Core requirements
@@ -73,7 +73,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 | R5 | **Planned vs actual**: PM uploads a **monthly plan of km per layer**; dashboard shows **planned and actual cumulative km per layer over time** and **how many days each layer is behind** | §10, BR-42 | `plan`, `plan_entry` tables (one active plan, DB14) | `constraints.reference`, `planning.test.js`, `rfi/reports.test.js` | Partial: API done (M7: plan upload and versions, planned vs actual, days behind); charts M9 |
 | R6a | **Stuck stretches**: layer approved **over 30 days ago** but the **next layer hasn't started** | §10, BR-41, C9, C10 (dev clock) | `domain/stuck.js`, `GET /packages/:id/stuck`, `/admin/clock` | `stuck.test.js`, `rfi/reports.test.js` | Partial: API done (M7); UI M9 |
 | R6b | **RFIs waiting more than 48 hours for inspection** | §10, BR-41 | `waitingForInspection`, `GET /packages/:id/stuck` | `stuck.test.js`, `rfi/reports.test.js` | Partial: API done (M7); UI M9 |
-| R7 | **Two engineers at once**: only one succeeds, **the other sees a clear message** | §13, BR-13, BR-62 | `runPackageCommand` (package advisory lock, 5 s timeout), optimistic `version` (DB16: +1 per update), `mapDbError` | `concurrency.test.js`, `transactions.test.js` | Done for the API (M4: one succeeds, the other gets 409 STALE_RFI "Already approved by … at … IST"); UI message M8 |
+| R7 | **Two engineers at once**: only one succeeds, **the other sees a clear message** | §13, BR-13, BR-62 | `runPackageCommand` (package advisory lock, 5 s timeout), optimistic `version` (DB16: +1 per update), `mapDbError` | `concurrency.test.js`, `transactions.test.js` | Done (API M4; UI M8 shows the server message and reloads the RFI) |
 | R8a | **Audit trail**: every change records **who, what, old value, new value and when** | §14, BR-60 | `audit_log` (append-only, DB9, DB15), `writeAudit`; `rfi_status_history` (DB17); login and logout audited (M3) | `constraints.immutability`, `grants.test.js`, `transactions.test.js`, auth suite | Done for every M4 command (one audit row each, status history by trigger); later commands follow the same pattern |
 | R8b | **Tests for the chainage logic (gaps, overlaps, partial approval) and the state machine** | §17 | `chainage.test.js`, `intervals*.test.js`, `revisions.test.js`, `stateMachine.test.js` | coverage gate 100/95 % | Done (M1) |
 
@@ -84,7 +84,7 @@ Every requirement of the brief, traced to design, code, tests and status.
 | P1 | GSB approved on 10+000–10+500 and 10+700–11+000 | Done as sample data (seed, M2) |
 | P2 | WMM RFI 10+000–11+000 **refused, naming 10+500 to 10+700** | Done: API integration test and CI Compose smoke (M4) |
 | P3 | WMM 10+000–10+500, approve only 10+000–10+300 → **WMM km done = 0.3** | Done: API integration test via `/packages/:id/progress` (M5) |
-| P4 | **Approve one RFI from two browsers at the same moment** | Done for the API (M4 concurrency test); browser behaviour M8 |
+| P4 | **Approve one RFI from two browsers at the same moment** | Done for API and UI logic (M4 concurrency test, M8 web test); two-browser demo in the final verification |
 
 ### Stretch goals (optional)
 

@@ -413,3 +413,17 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **Development clock.** Its routes moved into this router and still exist only with a development clock (DEC-35).
 - **Resolves.** DEC-30 (the API part; screens follow in M8).
 - **Milestone.** M8.
+
+## DEC-37 — Web application structure (M8)
+- **Decision — IMPLEMENTED (M8)**, in `apps/web/src`.
+  - **Libraries.** React 19 with react-router 7.18.6 (library mode) and TanStack Query 5.108.0. react-router 8 was not used: it requires Node ≥ 22.22, above the project's 22.13 floor (DEC-03).
+  - **Structure.** By feature: `features/{auth,rfis,admin}`, shared `components/` and `lib/`. Admin pages load lazily.
+- **Principles (ARCHITECTURE §18).**
+  - The UI is a client of the rules. Action buttons come only from `allowedActions`, and server messages are shown word for word in `role="alert"`. The browser checks only chainage format and required fields.
+  - **Stale versions:** a 409 `STALE_RFI` shows *"Someone else acted on this RFI first."* plus the server message, then reloads the RFI (panel step 4).
+  - **Sessions:** any 401 returns to sign-in, then back to the requested page.
+  - **Encoding:** query strings are always URL-encoded (`+` → `%2B`).
+  - **Time:** times are shown in IST, and schedule times are sent with `+05:30`.
+- **API additions for the UI.** `GET /layers` (the layer order, for any signed-in user). RFI summaries now carry `parentId`, so the revision tree can be shown.
+- **Not yet verified.** M8 was verified with jsdom tests and API-level runs, not in a real browser. A visual and accessibility review in a browser is part of the final verification phase.
+- **Milestone.** M8.
