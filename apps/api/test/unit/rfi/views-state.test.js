@@ -36,6 +36,7 @@ describe('toSummary', () => {
       layer: { id: 4, code: 'WMM', name: 'Wet Mix Macadam' },
       serial: 2,
       revision: 0,
+      parentId: null,
       origin: 'NEW',
       status: 'SUBMITTED',
       range: { start: 10000, end: 10500 },

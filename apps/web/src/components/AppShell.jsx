@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { NavLink, Outlet } from 'react-router';
+import { ROLES } from '@roadtrack/shared';
+import { useAuth } from '../features/auth/AuthContext.jsx';
+import { ROLE_LABEL } from '../lib/format.js';
+import { Button } from './Button.jsx';
+import { Footer } from './HealthBadge.jsx';
+
+const navClass = ({ isActive }) =>
+  `rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-sky-600 ${
+    isActive ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
+  }`;
+
+/** Header (brand, navigation, signed-in user, sign out), page, footer (health). */
+export function AppShell() {
+  const { user, logout } = useAuth();
+  const [leaving, setLeaving] = useState(false);
+
+  async function onLogout() {
+    setLeaving(true);
+    try {
+      await logout();
+    } catch {
+      // signed out locally either way
+    }
+    // no navigation here: with no user, the route guard sends the page to /login
+  }
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:shadow"
+      >
+        Skip to content
+      </a>
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
+          <NavLink
+            to="/rfis"
+            className="text-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-600"
+          >
+            RoadTrack
+          </NavLink>
+          <nav aria-label="Main" className="flex flex-1 items-center gap-1">
+            <NavLink to="/rfis" className={navClass}>
+              RFIs
+            </NavLink>
+            {user?.role === ROLES.ADMIN && (
+              <NavLink to="/admin" className={navClass}>
+                Admin
+              </NavLink>
+            )}
+          </nav>
+          <div className="flex items-center gap-3">
+            <div className="text-right leading-tight">
+              <p className="text-sm font-medium text-slate-900">{user?.name}</p>
+              <p className="text-xs text-slate-500">{ROLE_LABEL[user?.role] ?? user?.role}</p>
+            </div>
+            <Button variant="secondary" onClick={onLogout} busy={leaving}>
+              Sign out
+            </Button>
+          </div>
+        </div>
+      </header>
+      <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+        <Outlet />
+      </main>
+      <Footer />
+    </div>
+  );
+}

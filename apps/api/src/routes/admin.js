@@ -116,29 +116,23 @@ export function adminRouter({ prisma, auth, clock, devClock }) {
     res.json({ companies: await listCompanies(prisma) }),
   );
   router.post('/companies', async (req, res) => {
-    res
-      .status(201)
-      .json({
-        company: await createCompany(prisma, ctx(req), parseInput(companyCreate, req.body)),
-      });
+    res.status(201).json({
+      company: await createCompany(prisma, ctx(req), parseInput(companyCreate, req.body)),
+    });
   });
 
   router.get('/projects', async (_req, res) => res.json({ projects: await listProjects(prisma) }));
   router.post('/projects', async (req, res) => {
-    res
-      .status(201)
-      .json({
-        project: await createProject(prisma, ctx(req), parseInput(projectCreate, req.body)),
-      });
+    res.status(201).json({
+      project: await createProject(prisma, ctx(req), parseInput(projectCreate, req.body)),
+    });
   });
 
   router.get('/packages', async (_req, res) => res.json({ packages: await listPackages(prisma) }));
   router.post('/packages', async (req, res) => {
-    res
-      .status(201)
-      .json({
-        package: await createPackage(prisma, ctx(req), parseInput(packageCreate, req.body)),
-      });
+    res.status(201).json({
+      package: await createPackage(prisma, ctx(req), parseInput(packageCreate, req.body)),
+    });
   });
   router.put('/packages/:id/engineers', async (req, res) => {
     const { userIds } = parseInput(engineersSet, req.body);

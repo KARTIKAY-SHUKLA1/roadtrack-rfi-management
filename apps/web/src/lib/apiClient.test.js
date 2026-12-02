@@ -129,4 +129,18 @@ describe('createApiClient', () => {
       message: 'Request failed (502)',
     });
   });
+  it('sends PATCH and PUT as CSRF-protected JSON writes', async () => {
+    const fetch = fakeFetch(
+      json(200, { csrfToken: 'v1.t' }),
+      json(200, { rfi: { id: 'r1' } }),
+      json(200, { layers: [] }),
+    );
+    const api = createApiClient({ fetch });
+    expect(await api.patch('/rfis/r1', { expectedVersion: 1 })).toEqual({ rfi: { id: 'r1' } });
+    expect(await api.put('/admin/layers/order', { layerIds: [1] })).toEqual({ layers: [] });
+    expect(fetch.mock.calls[1][1]).toMatchObject({ method: 'PATCH' });
+    expect(fetch.mock.calls[2][1]).toMatchObject({ method: 'PUT' });
+    expect(fetch.mock.calls[2][1].headers['X-CSRF-Token']).toBe('v1.t');
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ layerIds: [1] });
+  });
 });

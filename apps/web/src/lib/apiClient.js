@@ -6,7 +6,8 @@
 //   X-CSRF-Token on every write, with a JSON body.
 // - If the server says the token is out of date (403 CSRF_TOKEN_INVALID), a
 //   fresh one is fetched and the write is retried once.
-// Screens are built in M8; this module is the transport they will use.
+// The M8 screens use this module as their only transport (via ApiContext).
+// Query values must be URL-encoded by the caller (see lib/query.js).
 import { API_PREFIX, ERROR_CODES } from '@roadtrack/shared';
 
 export class ApiError extends Error {
@@ -83,6 +84,8 @@ export function createApiClient({
   return {
     get: (path) => request('GET', path),
     post: (path, body) => request('POST', path, body),
+    patch: (path, body) => request('PATCH', path, body),
+    put: (path, body) => request('PUT', path, body),
     /** Signs in; the session cookie is set by the server. Returns the user. */
     login: async (email, password) =>
       (await request('POST', '/auth/login', { email, password })).user,

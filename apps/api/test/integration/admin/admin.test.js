@@ -223,6 +223,22 @@ describe.skipIf(!TEST_URL)('admin setup (seeded database: RFIs exist)', () => {
     await signInWith(app, EMAILS.pm, 'brand-new-password');
   });
 
+  it('GET /layers: the layer order for every signed-in user, bottom first; 401 signed out', async () => {
+    const contractor = await signedIn(app, EMAILS.conAlpha);
+    const res = await contractor.get('/api/v1/layers');
+    expect(res.status).toBe(200);
+    expect(res.body.layers.map((l) => [l.code, l.sequence])).toEqual([
+      ['EMBANKMENT', 1],
+      ['SUBGRADE', 2],
+      ['GSB', 3],
+      ['WMM', 4],
+      ['DBM', 5],
+      ['BC', 6],
+    ]);
+    const anonymous = new Client(app);
+    expectError(await anonymous.get('/api/v1/layers'), 401, 'UNAUTHENTICATED');
+  });
+
   it('the layer order is frozen once RFIs exist', async () => {
     const res = await admin.get(`${A}/layers`);
     expect(res.body.frozen).toBe(true);

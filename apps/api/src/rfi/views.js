@@ -34,6 +34,7 @@ export function toSummary(row) {
     layer: { id: row.layer.id, code: row.layer.code, name: row.layer.name },
     serial: row.serial,
     revision: row.revision,
+    parentId: row.parentRfiId,
     origin: row.origin,
     status: row.status,
     range: { start: row.startM, end: row.endM },
@@ -96,7 +97,6 @@ export async function getRfiDetail(prisma, actor, rfiId) {
   return {
     ...toSummary(row),
     description: row.description,
-    parentId: row.parentRfiId,
     rootId: row.rootRfiId,
     originRevocationId: row.originRevocationId,
     createdBy: person(row.createdBy),
