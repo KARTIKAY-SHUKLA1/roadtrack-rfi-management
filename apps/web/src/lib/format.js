@@ -83,3 +83,34 @@ export const ORIGIN_LABEL = Object.freeze({
   PARTIAL_LEFTOVER: 'Leftover of a partial approval',
   REVOCATION_REWORK: 'Rework after revocation',
 });
+
+const dateOnly = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST,
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+/** "02 Dec 2026" (IST); "—" for no value. */
+export function formatDate(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return dateOnly.format(date);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-12" -> "Dec 2026"; short: "Dec 26". */
+export function formatMonth(month, { short = false } = {}) {
+  const match = /^(\d{4})-(\d{2})$/.exec(month ?? '');
+  if (!match) return month ?? '—';
+  const name = MONTHS[Number(match[2]) - 1] ?? match[2];
+  return short ? `${name} ${match[1].slice(2)}` : `${name} ${match[1]}`;
+}
+
+/** 1.25 -> "1.25 km", 0 -> "0 km" (up to 3 decimals: whole metres). */
+export function formatKm(km) {
+  if (typeof km !== 'number' || !Number.isFinite(km)) return '—';
+  return `${km.toLocaleString('en-IN', { maximumFractionDigits: 3 })} km`;
+}

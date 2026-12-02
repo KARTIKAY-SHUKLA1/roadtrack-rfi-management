@@ -1,4 +1,5 @@
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
+import { ROLES } from '@roadtrack/shared';
 import { ErrorAlert, Loading } from '../../components/Feedback.jsx';
 import { Button } from '../../components/Button.jsx';
 import { useAuth } from './AuthContext.jsx';
@@ -33,6 +34,21 @@ export function RequireRole({ role }) {
   const { user } = useAuth();
   if (user?.role !== role) return <NotAuthorisedPage />;
   return <Outlet />;
+}
+
+/** An area open to several roles (e.g. the audit trail: admin and project manager). */
+export function RequireAnyRole({ roles }) {
+  const { user } = useAuth();
+  if (!roles.includes(user?.role)) return <NotAuthorisedPage />;
+  return <Outlet />;
+}
+
+/** The landing page: the dashboard for project managers and admins, the RFI list otherwise. */
+export function HomeRedirect() {
+  const { user } = useAuth();
+  const home =
+    user?.role === ROLES.PROJECT_MANAGER || user?.role === ROLES.ADMIN ? '/dashboard' : '/rfis';
+  return <Navigate to={home} replace />;
 }
 
 export function NotAuthorisedPage() {

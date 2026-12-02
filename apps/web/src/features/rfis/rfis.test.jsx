@@ -114,13 +114,13 @@ describe('RFI detail action panel', () => {
   };
   const panel = () => screen.findByRole('region', { name: 'Actions' });
 
-  it('renders exactly the allowed actions (revoke is not offered in this release)', async () => {
+  it('renders exactly the allowed actions (revoke since M9)', async () => {
     openDetail(rfiDetail({ allowedActions: ['approve', 'reject', 'partApprove', 'revoke'] }));
     const actions = await panel();
     const names = within(actions)
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(names).toEqual(['Approve', 'Approve part', 'Reject']);
+    expect(names).toEqual(['Approve', 'Approve part', 'Reject', 'Revoke approval']);
     expect(screen.getByRole('heading', { name: RFI.number })).toBeInTheDocument();
   });
 

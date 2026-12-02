@@ -67,6 +67,14 @@ export const USERS = {
     companyId: 2,
     packageIds: [1],
   },
+  pm: {
+    id: 'u-p',
+    email: 'pm@roadtrack.local',
+    name: 'Priya Manager',
+    role: 'PROJECT_MANAGER',
+    companyId: 3,
+    packageIds: [],
+  },
   admin: {
     id: 'u-a',
     email: 'admin@roadtrack.local',
@@ -114,6 +122,9 @@ export const REFERENCE = {
       sequence: i + 1,
     })),
   }),
+  // M9: the nav badge (open risk flags) and the RFI history (audit trail)
+  'GET /api/v1/risk-flags': () => ({ flags: [] }),
+  'GET /api/v1/audit': () => ({ entries: [], nextBefore: null }),
 };
 
 /** An RFI detail as the API returns it. */

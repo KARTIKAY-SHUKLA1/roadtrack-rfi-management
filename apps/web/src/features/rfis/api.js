@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RFI_ACTIONS } from '@roadtrack/shared';
 import { useApi } from '../../lib/ApiContext.jsx';
 import { seg, toQueryString } from '../../lib/query.js';
+import { refreshDerived } from '../../lib/refresh.js';
 
 export const rfiKeys = {
   all: ['rfis'],
@@ -60,6 +61,30 @@ const ACTION_PATH = {
 };
 
 /**
+ * Variant B: what revoking from..to of an approval would do (no writes).
+ * A mutation, not a query: it runs only when the engineer asks for it.
+ */
+export function useRevocationPreview(rfi) {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ from, to }) =>
+      (await api.get(`/rfis/${seg(rfi.id)}/revocation-impact${toQueryString({ from, to })}`))
+        .impact,
+  });
+}
+
+/** POST /rfis/:id/revoke {expectedVersion, from, to, reason, labTestRef}. */
+export function useRevokeRfi(rfi) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      api.post(`/rfis/${seg(rfi.id)}/revoke`, { expectedVersion: rfi.version, ...body }),
+    onSettled: () => refreshDerived(queryClient),
+  });
+}
+
+/**
  * Runs a command on an RFI with the version the user is looking at
  * (expectedVersion; 409 STALE_RFI when someone acted first). Whatever the
  * outcome, the RFI and the lists are refetched.
@@ -75,7 +100,7 @@ export function useRfiCommand(rfi) {
           ...body,
         })
       ).rfi,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: rfiKeys.all }),
+    onSettled: () => refreshDerived(queryClient),
   });
 }
 
@@ -84,7 +109,7 @@ export function useCreateRfi() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body) => (await api.post('/rfis', body)).rfi,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: rfiKeys.all }),
+    onSettled: () => refreshDerived(queryClient),
   });
 }
 
@@ -93,7 +118,7 @@ export function useEditRfi(id) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body) => (await api.patch(`/rfis/${seg(id)}`, body)).rfi,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: rfiKeys.all }),
+    onSettled: () => refreshDerived(queryClient),
   });
 }
 
@@ -104,6 +129,6 @@ export function useSubmitRfi() {
   return useMutation({
     mutationFn: async (rfi) =>
       (await api.post(`/rfis/${seg(rfi.id)}/submit`, { expectedVersion: rfi.version })).rfi,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: rfiKeys.all }),
+    onSettled: () => refreshDerived(queryClient),
   });
 }

@@ -1,10 +1,16 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { Card, ErrorAlert, Loading } from '../../components/Feedback.jsx';
+import { Card, ErrorAlert, Loading, SuccessNote } from '../../components/Feedback.jsx';
 import { RiskBadge, StatusBadge } from '../../components/StatusBadge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { ORIGIN_LABEL, formatDateTime, formatLength } from '../../lib/format.js';
 import { useRfi } from './api.js';
 import { ActionPanel } from './ActionPanel.jsx';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { flagActionsFor } from '../flags/api.js';
+import { FlagActionButtons, FlagActionForm } from '../flags/FlagActions.jsx';
+import { useAudit } from '../audit/api.js';
+import { AuditEntries } from '../audit/AuditEntries.jsx';
 
 function Fact({ label, children }) {
   return (
@@ -156,37 +162,91 @@ function Timeline({ rfi }) {
 }
 
 function Flags({ rfi }) {
+  const { user } = useAuth();
+  const [active, setActive] = useState(null); // { id, action }
+  const [done, setDone] = useState(null);
+  const open = rfi.flags.filter((f) => f.open).length;
   return (
-    <Card title="Risk flags" id="flags">
+    <Card
+      title="Risk flags"
+      id="flags"
+      actions={
+        open > 0 && (
+          <span className="rounded-full bg-orange-500 px-2 py-0.5 text-xs font-medium text-white">
+            {open} open
+          </span>
+        )
+      }
+    >
+      <SuccessNote className="mb-3">{done}</SuccessNote>
       {rfi.flags.length === 0 ? (
         <p className="text-sm text-slate-500">No risk flags on this RFI.</p>
       ) : (
         <ul className="space-y-3">
-          {rfi.flags.map((f) => (
-            <li
-              key={f.id}
-              className={`rounded-md border px-3 py-2 text-sm ${f.open ? 'border-orange-300 bg-orange-50' : 'border-slate-200'}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs">
-                  {f.chainage.from} – {f.chainage.to}
-                </span>
-                <RiskBadge open={f.open} />
-              </div>
-              <p className="mt-1 text-slate-700">
-                {f.cause.layer} below was revoked
-                {f.cause.labTestRef && ` (lab test ${f.cause.labTestRef})`}: {f.cause.reason}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Raised {formatDateTime(f.raisedAt)}
-                {f.resolvedAt &&
-                  ` · ${f.resolution?.toLowerCase() ?? 'resolved'} ${formatDateTime(f.resolvedAt)}${f.resolvedBy ? ` by ${f.resolvedBy.name}` : ''}`}
-              </p>
-              {f.resolutionNote && <p className="mt-0.5 text-xs">{f.resolutionNote}</p>}
-            </li>
-          ))}
+          {rfi.flags.map((f) => {
+            const isActive = active?.id === f.id;
+            return (
+              <li
+                key={f.id}
+                className={`rounded-md border px-3 py-2 text-sm ${f.open ? 'border-orange-300 bg-orange-50' : 'border-slate-200'}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs">
+                    {f.chainage.from} – {f.chainage.to}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FlagActionButtons
+                      flag={f}
+                      allowed={flagActionsFor(user, f)}
+                      open={isActive ? active.action : null}
+                      onOpen={(action) => {
+                        setDone(null);
+                        setActive(action ? { id: f.id, action } : null);
+                      }}
+                    />
+                    <RiskBadge open={f.open} />
+                  </div>
+                </div>
+                <p className="mt-1 text-slate-700">
+                  <span className="font-medium text-red-900">
+                    {f.cause.layer} below was revoked
+                  </span>
+                  {f.cause.labTestRef && ` (lab test ${f.cause.labTestRef})`}: {f.cause.reason}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Raised {formatDateTime(f.raisedAt)}
+                  {f.resolvedAt &&
+                    ` · ${f.resolution?.toLowerCase() ?? 'resolved'} ${formatDateTime(f.resolvedAt)}${f.resolvedBy ? ` by ${f.resolvedBy.name}` : ''}`}
+                </p>
+                {f.resolutionNote && <p className="mt-0.5 text-xs">{f.resolutionNote}</p>}
+                {isActive && (
+                  <div className="mt-3">
+                    <FlagActionForm
+                      key={active.action}
+                      flag={f}
+                      action={active.action}
+                      onClose={() => setActive(null)}
+                      onDone={(message) => {
+                        setActive(null);
+                        setDone(message);
+                      }}
+                    />
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
+    </Card>
+  );
+}
+
+function History({ rfi }) {
+  const query = useAudit({ entityType: 'rfi', entityId: rfi.id, limit: 20 });
+  return (
+    <Card title="History (audit trail)" id="history">
+      <AuditEntries query={query} emptyText="No audit entries for this RFI yet." />
     </Card>
   );
 }
@@ -254,6 +314,7 @@ export function RfiDetailPage() {
           <ActionPanel key={rfi.id} rfi={rfi} />
           <Facts rfi={rfi} />
           <Flags rfi={rfi} />
+          <History rfi={rfi} />
         </div>
         <div className="space-y-6">
           <Revisions rfi={rfi} />

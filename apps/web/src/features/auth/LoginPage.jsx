@@ -6,10 +6,10 @@ import { ErrorAlert } from '../../components/Feedback.jsx';
 import { Footer } from '../../components/HealthBadge.jsx';
 import { useAuth } from './AuthContext.jsx';
 
-/** Where to go after signing in: the page that was asked for, else the RFI list. */
+/** Where to go after signing in: the page that was asked for, else the role's home page. */
 function targetOf(location) {
   const from = location.state?.from;
-  if (!from?.pathname || from.pathname === '/login') return '/rfis';
+  if (!from?.pathname || from.pathname === '/login') return '/';
   return `${from.pathname}${from.search ?? ''}${from.hash ?? ''}`;
 }
 

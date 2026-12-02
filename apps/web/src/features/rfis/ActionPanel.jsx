@@ -14,10 +14,11 @@ import { istLocalToIso } from '../../lib/format.js';
 import { isApiError } from '../../lib/errors.js';
 import { useRfiCommand } from './api.js';
 import { checkRange } from './chainage.js';
+import { RevokeForm } from './RevokeForm.jsx';
 
 const A = RFI_ACTIONS;
 
-/** Order and wording of the actions this release supports (revoke arrives in M9). */
+/** Order and wording of the actions (revoke is Variant B, after a failed lab test). */
 const ACTIONS = [
   { action: A.SUBMIT, label: 'Submit for inspection', variant: 'primary' },
   { action: A.SCHEDULE, label: 'Schedule inspection', variant: 'primary' },
@@ -26,6 +27,7 @@ const ACTIONS = [
   { action: A.PART_APPROVE, label: 'Approve part', variant: 'secondary' },
   { action: A.REJECT, label: 'Reject', variant: 'danger' },
   { action: A.REVISE, label: 'Create revision', variant: 'primary' },
+  { action: A.REVOKE, label: 'Revoke approval', variant: 'danger' },
   { action: A.EDIT, label: 'Edit draft', variant: 'secondary', link: true },
 ];
 
@@ -265,9 +267,10 @@ export function ActionPanel({ rfi }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(null);
   const [done, setDone] = useState(null);
+  const [revokeStale, setRevokeStale] = useState(null);
   const command = useRfiCommand(rfi);
   const available = ACTIONS.filter((a) => rfi.allowedActions.includes(a.action));
-  const stale = isApiError(command.error, ERROR_CODES.STALE_RFI) ? command.error : null;
+  const stale = isApiError(command.error, ERROR_CODES.STALE_RFI) ? command.error : revokeStale;
 
   const mutate = (vars) =>
     command.mutate(vars, {
@@ -286,6 +289,7 @@ export function ActionPanel({ rfi }) {
 
   function toggle(action) {
     command.reset();
+    setRevokeStale(null);
     setDone(null);
     setOpen((current) => (current === action ? null : action));
   }
@@ -337,7 +341,31 @@ export function ActionPanel({ rfi }) {
           )}
         </div>
       )}
-      {open && (
+      {open === A.REVOKE && (
+        <RevokeForm
+          rfi={rfi}
+          onCancel={() => setOpen(null)}
+          onStale={(error) => {
+            setOpen(null);
+            setRevokeStale(error);
+          }}
+          onDone={(result) => {
+            setOpen(null);
+            setDone(
+              <>
+                Approval revoked on {result.range.from} – {result.range.to}. {result.flagsRaised}{' '}
+                risk flag{result.flagsRaised === 1 ? '' : 's'} raised on the layers above.{' '}
+                {result.reworkId && (
+                  <Link to={`/rfis/${result.reworkId}`} className="font-medium underline">
+                    Open the rework draft
+                  </Link>
+                )}
+              </>,
+            );
+          }}
+        />
+      )}
+      {open && open !== A.REVOKE && (
         <ActionForm
           key={open}
           rfi={rfi}

@@ -2,14 +2,24 @@ import { Navigate } from 'react-router';
 import { ROLES } from '@roadtrack/shared';
 import { AppShell } from './components/AppShell.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
-import { NotFoundPage, RequireAuth, RequireRole } from './features/auth/guards.jsx';
+import {
+  HomeRedirect,
+  NotFoundPage,
+  RequireAnyRole,
+  RequireAuth,
+  RequireRole,
+} from './features/auth/guards.jsx';
 import { RfiListPage } from './features/rfis/RfiListPage.jsx';
 import { RfiCreatePage, RfiEditPage } from './features/rfis/RfiFormPage.jsx';
-import { RfiDetailPage } from './features/rfis/RfiDetailPage.jsx';
 
 /** A route whose component comes from the lazily loaded admin bundle. */
 const admin = (name) => ({
   lazy: async () => ({ Component: (await import('./features/admin/index.js'))[name] }),
+});
+
+/** Report screens (dashboard, strip view, risk flags, audit) load on first visit. */
+const reports = (name) => ({
+  lazy: async () => ({ Component: (await import('./features/reports/pages.js'))[name] }),
 });
 
 /** The route tree (react-router library mode). Everything but /login needs a session. */
@@ -21,10 +31,23 @@ export const routes = [
       {
         element: <AppShell />,
         children: [
-          { index: true, element: <Navigate to="/rfis" replace /> },
+          { index: true, element: <HomeRedirect /> },
+          { path: 'dashboard', ...reports('DashboardPage') },
+          { path: 'strip', ...reports('StripPage') },
+          { path: 'risk-flags', ...reports('RiskFlagsPage') },
+          {
+            path: 'audit',
+            element: <RequireAnyRole roles={[ROLES.ADMIN, ROLES.PROJECT_MANAGER]} />,
+            children: [{ index: true, ...reports('AuditPage') }],
+          },
           { path: 'rfis', element: <RfiListPage /> },
           { path: 'rfis/new', element: <RfiCreatePage /> },
-          { path: 'rfis/:id', element: <RfiDetailPage /> },
+          {
+            path: 'rfis/:id',
+            lazy: async () => ({
+              Component: (await import('./features/rfis/RfiDetailPage.jsx')).RfiDetailPage,
+            }),
+          },
           { path: 'rfis/:id/edit', element: <RfiEditPage /> },
           {
             path: 'admin',
