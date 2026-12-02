@@ -1,0 +1,14 @@
+{
+  "name": "roadtrack-demo-tools",
+  "private": true,
+  "description": "Real-browser review and the recorded demo (not part of the app or CI). See docs/DEMO.md.",
+  "type": "module",
+  "scripts": {
+    "review": "node review.mjs out/review",
+    "demo": "node demo.mjs out/demo"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "playwright": "1.65.1"
+  }
+}

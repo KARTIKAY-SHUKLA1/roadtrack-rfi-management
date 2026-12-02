@@ -36,3 +36,7 @@ test-results/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Demo tooling output (videos, screenshots) and its dependencies
+tools/demo/out/
+tools/demo/package-lock.json
