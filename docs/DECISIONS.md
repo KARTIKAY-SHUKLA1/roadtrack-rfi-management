@@ -427,3 +427,20 @@ Decisions taken while implementing the architecture, and the questions still ope
 - **API additions for the UI.** `GET /layers` (the layer order, for any signed-in user). RFI summaries now carry `parentId`, so the revision tree can be shown.
 - **Not yet verified.** M8 was verified with jsdom tests and API-level runs, not in a real browser. A visual and accessibility review in a browser is part of the final verification phase.
 - **Milestone.** M8.
+
+## DEC-38 — Audit viewer and the M9 screens
+- **Decision — IMPLEMENTED (M9).**
+  - **Audit API** (`apps/api/src/routes/audit.js`): `GET /audit?entityType&entityId&action&limit&before` is a read-only view of the append-only log. Each entry has the actor's name and role, old and new values, reason, request id and time. Entries come newest first, paged with `before`.
+    - Admins and project managers browse everything.
+    - Others see only the history of an RFI or risk flag they may see (404 otherwise).
+    - There is no write route; the log stays INSERT/SELECT only for the app role (DB15).
+  - **Web (M9),** with hand-written SVG and no chart library:
+    - **Dashboard.** Certified km is the headline, with approved and at-risk km beside it. Planned-vs-actual charts carry days-behind badges. There are stuck-stretch and 48-hour-wait tables, an "as of" date picker that replays history (stretch goal ST1), and plan upload for the project manager.
+    - **Strip view.** An accessible SVG: focusable segments, at-risk hatched so it never relies on colour alone, a legend in DEC-09 order, a table alternative, zoom and pan, and the as-of date and time picker. Clicking a stretch lists its RFIs.
+    - **Revoke dialog.** It previews the impact (flags, affected drafts, km before and after) before confirmation is allowed.
+    - **Risk flags.** A risk-flags page and actions (clear with note, revoke); CLEAR_GUARD is explained.
+    - **Audit history.** On the RFI detail, and an `/audit` page for admins and project managers.
+    - **Landing page.** Project managers and admins land on the dashboard.
+  - **Action buttons on flags.** Flags have no `allowedActions`. The UI shows clear and revoke only to engineers assigned to the package, and revoke only for APPROVED or PARTLY_APPROVED RFIs. The server enforces both regardless.
+- **Not yet verified.** Checked with jsdom tests and against the real API in-process, not in a real browser. A visual and accessibility review is part of the final verification phase.
+- **Milestone.** M9.
