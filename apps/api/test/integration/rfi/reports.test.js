@@ -97,6 +97,17 @@ describe.skipIf(!TEST_URL)('M7 reports', () => {
       ]);
     });
 
+    it('replays a moment before an approved RFI existed (its later facts are left out)', async () => {
+      const before = new Date(at.start.getTime() - 1000);
+      const res = await env.as.pm.get(pkgUrl(`/strip?${q(before)}`));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      for (const row of res.body.strip.rows) {
+        expect(row.segments.map((s) => [s.start, s.end, s.status])).toEqual([
+          [0, 20000, 'NOT_STARTED'],
+        ]);
+      }
+    });
+
     it('clicking a stretch lists its RFIs (GET /rfis overlap filter)', async () => {
       const layer = env.layer.SUBGRADE;
       const res = await env.as.pm.get(

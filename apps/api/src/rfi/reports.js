@@ -62,13 +62,16 @@ export async function stripView(prisma, actor, packageId, asOf) {
     const rfis = state.rfis
       .filter((r) => statuses.has(r.id))
       .map((r) => ({ ...r, status: statuses.get(r.id) }));
+    // An RFI created after asOf is absent, so its facts (all later than its
+    // creation) go too; the domain refuses facts that name an unknown RFI.
+    const existed = (fact) => statuses.has(fact.rfiId);
     const strip = paintStrip({
       pkg: state.pkg,
       layers: state.layers,
       asOf: asOf.getTime(),
-      segments: state.segments,
-      revocations: state.revocations,
-      flags: state.flags,
+      segments: state.segments.filter(existed),
+      revocations: state.revocations.filter(existed),
+      flags: state.flags.filter(existed),
       rfis,
     });
     return {
