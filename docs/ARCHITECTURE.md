@@ -23,6 +23,7 @@ This document records **what** the system does, **why** it is built this way, an
 | M4–M7 API (§7–§12, §16): RFI workflow with audit, partial approval, Variant B revocation and flag resolution, progress, strip view, plans, stuck stretches, development clock | **implemented and tested** (PostgreSQL integration suites, including the panel scenario and the full Variant B walkthrough) |
 | M8–M9 web application (§18): sign-in, RFI flows, admin setup, dashboard, strip view, Variant B screens, audit viewer | **implemented and tested** (Testing Library suites; real-browser review in M10) |
 | M10: demo data, accessibility fixes, configurable proxy trust, documentation, deployment plan, demo material | **done** |
+| Deployment and submission: public landing page, sign-in with demo accounts, Vercel + Render + Neon (live), recording on the live site | **done**, live at https://roadtrack-rfi-management.vercel.app |
 
 §24 lists every milestone with its status.
 
@@ -828,7 +829,8 @@ The two uncovered API branches are the final "equal ids" fallbacks of two order 
 > **Status: implemented** (M8–M9, [DEC-37](DECISIONS.md#dec-37--web-application-structure-m8), [DEC-38](DECISIONS.md#dec-38--audit-viewer-and-the-m9-screens)); reviewed in a real browser in M10 ([DEC-40](DECISIONS.md#dec-40--final-verification-findings-m10)).
 
 - **Libraries:** React Router 7 (role-guarded routes), TanStack Query 5 (server state, invalidation, refetch after 409), Tailwind CSS 4. Forms are plain controlled components validated with the shared chainage parser; the server is the authority. Charts and the strip view are hand-written SVG (no chart library), each with a "Show as a table" alternative.
-- **Folders:** `apps/web/src/features/{auth,rfis,admin,dashboard,strip,flags,audit,reports}`, each with its own pages, components and API hooks; `components/` for shared UI and `lib/` for the API client (CSRF handling), formatting (IST) and query helpers.
+- **Public pages:** `/` is a landing page (the problem, the six layers, the workflow, progress, Variant B, roles and demo access) that renders without waiting for the session check and sends a signed-in user on to `/home`; `/login` offers one-click demo accounts that fill in the e-mail and the demo password for the host (local or live). Everything else sits behind the role-guarded shell, whose home is `/home`.
+- **Folders:** `apps/web/src/features/{landing,auth,rfis,admin,dashboard,strip,flags,audit,reports}`, each with its own pages, components and API hooks; `components/` for shared UI and `lib/` for the API client (CSRF handling), formatting (IST) and query helpers.
 - **Accessibility:** a skip link, labelled form fields, visible focus, keyboard-operable strip segments, `aria-live` status messages; every screen passes an axe WCAG 2.1 AA scan with no violations (M10), and no screen scrolls sideways at 390 px.
 - **Screens by role:**
   - **Contractor:** RFI list, create/edit with a chainage mask and live preview of lower-layer coverage, revise.
@@ -866,7 +868,7 @@ Images are pinned by tag **and** digest in `docker-compose.yml` and the Dockerfi
   - seven users: admin, project manager, three engineers and two contractors (`…@roadtrack.local`), with engineer assignments;
   - the panel baseline on PKG-1: Embankment and Subgrade approved on 10+000–11+000, GSB approved on 10+000–10+500 and 10+700–11+000;
   - with `SEED_DEMO=true` (the Compose default, [DEC-39](DECISIONS.md#dec-39--demo-data-for-the-one-command-start-m10)) a demo story: a full layer stack on PKG-2 with a revoked GSB stretch (at-risk WMM, DBM and BC, a rework draft), a BC RFI waiting for inspection, stuck stretches, and monthly plans for both packages.
-- **Hosted deployment** (Vercel + Render + managed PostgreSQL 17) is planned, not executed: [`DEPLOYMENT.md`](DEPLOYMENT.md). `TRUST_PROXY` sets the proxy hops in front of the API (default: the nginx hop).
+- **Hosted deployment** (live at https://roadtrack-rfi-management.vercel.app): Vercel serves the SPA and rewrites `/api/*` to the API on Render, which connects to Neon PostgreSQL 17 as `roadtrack_app` ([`DEPLOYMENT.md`](DEPLOYMENT.md), [`vercel.json`](../vercel.json)). The browser still sees one origin, so the cookie and CSRF design is unchanged. `TRUST_PROXY=2` there (Vercel and Render hops; default: the nginx hop).
 - **Seed passwords** are bcrypt (cost 12) of `SEED_USER_PASSWORD` (development default `roadtrack-dev-only`). The seed refuses to run with `NODE_ENV=production`.
 - `.gitattributes` forces LF so shell scripts work in Linux containers from a Windows checkout.
 
@@ -1002,6 +1004,7 @@ Findings that shaped the design:
 | M8 | Frontend shell and RFI flows; admin setup of users, packages and layer order (API + screens, DEC-30) | full flow works in the browser | **done** (`308ff57`, `b5be331`) |
 | M9 | Dashboard, strip view, charts, revocation UX, audit viewer | demo script runs in the UI | **done** (`77ff36f`, `85a7f5e`) |
 | M10 | Demo data, real-browser and accessibility review, README, recording, slides, deployment plan | submission-ready | **done** (`b3dcd39`, `57d0c0b`, `ac84ef1` and the M10 docs commit) |
+| Release | Landing page and sign-in redesign, hosted deployment, live review and recording, submission package | live | **done** (`581977e`, `b135ac6`, `3000dfd`, `e461190` and the submission docs commit) |
 
 ### M1 steps
 

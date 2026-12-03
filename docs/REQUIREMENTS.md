@@ -7,17 +7,17 @@ Every requirement of the brief, with where it is implemented, the evidence, and 
 - **Paths.** Code paths are relative to `apps/api/src` (API), `apps/api/test` (API tests) or `apps/web/src` (web) unless stated.
 
 **Status values:**
-- **COMPLETE:** implemented, and the evidence named (an automated test, or the recorded real-browser run of 2026-12-03 in [`DEMO.md`](DEMO.md)) shows it working.
+- **COMPLETE:** implemented, and the evidence named (an automated test, or the recorded real-browser run on the live deployment, 2026-12-03, in [`DEMO.md`](DEMO.md)) shows it working.
 - **PARTIAL:** part is done; the gap is named.
 - **MISSING:** required and not done.
 - **NOT APPLICABLE:** does not apply to this assignment, or is optional and was deliberately not built.
 
-*Last reviewed: M10 final verification (2026-12-03).*
+*Last reviewed: final submission audit (2026-12-03), after deployment.*
 
 **Result:**
 - **Mandatory requirements:** all COMPLETE.
 - **Stretch goals:** 1 of 3 built.
-- **Hosted link:** optional and not yet provisioned (plan ready).
+- **Hosted link:** live at https://roadtrack-rfi-management.vercel.app (Vercel + Render + Neon PostgreSQL 17).
 - **Docker Compose:** verified by the CI smoke test, not locally (no Docker on the review machine).
 
 ---
@@ -28,8 +28,8 @@ Every requirement of the brief, with where it is implemented, the evidence, and 
 |---|---|---|---|---|
 | G1 | Any stack; **explain why you chose your stack** | React + Express + PostgreSQL 17 + Prisma | README "Technology and why", §4 "Stack rationale", slides | COMPLETE |
 | G2 | **One-command start** (e.g. `docker compose up`) **with sample data loaded** | `docker-compose.yml`: db → migrate (migrations + seed) → api → web; `db/seed.js`, `db/seedData.js` (baseline + demo story, DEC-39) | CI job "Docker Compose smoke test" (clean volume, `up --wait`, health, seed present, migrate idempotent); `integration/db/seed.test.js` (12/12, run twice, identical); M10 fresh database: seed ×2, second run creates 0 rows | COMPLETE. Compose itself verified in CI; the M10 machine has no Docker |
-| G3 | **Automated tests for the tricky rules** | Vitest unit, property (fast-check), PostgreSQL integration, concurrency, security, web suites | M10 run: 2,984 tests pass (README "Test results"); domain coverage 100% statements, lines and functions, 99.65% branches | COMPLETE |
-| G4 | **If something is unclear, write down your assumption** | §22 (C1–C11), DECISIONS DEC-01–DEC-40 | README "Assumptions and decisions" | COMPLETE |
+| G3 | **Automated tests for the tricky rules** | Vitest unit, property (fast-check), PostgreSQL integration, concurrency, security, web suites | Final run: 2,991 tests pass (README "Test results"); domain coverage 100% statements, lines and functions, 99.65% branches | COMPLETE |
+| G4 | **If something is unclear, write down your assumption** | §22 (C1–C11), DECISIONS DEC-01–DEC-41 | README "Assumptions and decisions" | COMPLETE |
 | G5 | Any sample data | Fictional companies, users, two packages, panel baseline, Variant B story, plans | `seed.test.js`; screenshots in `docs/screenshots/` | COMPLETE |
 | G6 | Assignment 1 only: APK / TestFlight | — | — | NOT APPLICABLE (Assignment 4) |
 
@@ -38,9 +38,9 @@ Every requirement of the brief, with where it is implemented, the evidence, and 
 | ID | Requirement | Implementation / location | Evidence | Status |
 |---|---|---|---|---|
 | S1 | Git repository with a **README covering how to run it, the architecture, the data model and your assumptions** | [`README.md`](../README.md): sections Getting started, Architecture, Data model, Assumptions and decisions, plus features, Variant B, API, security, testing with results, deployment, limitations, embedded screenshots | The README itself; all links are relative | COMPLETE |
-| S2 | **Short screen recording, 3–5 minutes** (backup for the live demo) | [`DEMO.md`](DEMO.md) script; scripted recording `tools/demo/demo.mjs` | `roadtrack-demo.webm`, 4 min 02 s, 1280×800, recorded 2026-12-03; not committed (25 MB binary), handed over with the submission and reproducible with one command | COMPLETE |
-| S3 | **PPT of 10 to 12 slides** | [`RoadTrack-presentation.pptx`](RoadTrack-presentation.pptx) (editable, real screenshots) | The file | COMPLETE |
-| S4 | Hosted link (welcome, not required) | Deployment plan only: [`DEPLOYMENT.md`](DEPLOYMENT.md) (Vercel + Render + managed PostgreSQL 17); `TRUST_PROXY` support added (`57d0c0b`) | — | NOT APPLICABLE (optional; deliberately not deployed in M10) |
+| S2 | **Short screen recording, 3–5 minutes** (backup for the live demo) | [`DEMO.md`](DEMO.md) script; scripted recording `tools/demo/demo.mjs` | `RoadTrack-demo.webm`, 4 min 17 s, 1280×800, recorded on the live deployment on 2026-12-03 (landing page, panel scenario P1–P4, Variant B revocation, at-risk cascade, rework, risk resolution, reporting, audit); not committed (large binary), handed over with the submission and reproducible with one command | COMPLETE |
+| S3 | **PPT of 10 to 12 slides** | [`RoadTrack-presentation.pptx`](RoadTrack-presentation.pptx), 12 slides (editable, screenshots of the live site) | The file | COMPLETE |
+| S4 | Hosted link (welcome, not required) | **https://roadtrack-rfi-management.vercel.app**: Vercel (SPA, `/api` rewrite in [`vercel.json`](../vercel.json)), Render (API), Neon PostgreSQL 17 with the least-privilege `roadtrack_app` role; public landing page and demo accounts ([`DEPLOYMENT.md`](DEPLOYMENT.md)) | The full demo (P1–P4 and Variant B through resolution) passed in Chromium on the live site; all 7 accounts sign in; `__Host-` cookies Secure, HttpOnly, SameSite=Strict; a foreign `Origin` gets 403; review of 20 screens, 0 axe violations after the fix below | COMPLETE |
 
 ## 3. What the panel looks for
 
@@ -51,7 +51,7 @@ Every requirement of the brief, with where it is implemented, the evidence, and 
 | E3 | Your variant | Section 5 below (VB1–VB8) | COMPLETE |
 | E4 | Tests and code quality | §17; coverage gate (DEC-08); lint and format gates; CI | COMPLETE |
 | E5 | Security and robustness | §15 (sessions, CSRF, origins, rate limits, scope), §13 locking, DB7/DB15, error envelope (§16), production configuration guard | COMPLETE |
-| E6 | UX for real users | Role-specific screens, server messages shown verbatim, impact preview, tables beside every chart; M10 real-browser review: 0 axe WCAG 2.1 AA violations on 19 screens, keyboard sign-in, no sideways scroll at 390 px (DEC-40) | COMPLETE |
+| E6 | UX for real users | Role-specific screens, server messages shown verbatim, impact preview, tables beside every chart; real-browser review (M10, then again on the live site): 0 axe WCAG 2.1 AA violations on 20 screens, keyboard sign-in, no sideways scroll at 390 px; public landing page and one-click demo accounts (DEC-40, DEC-41) | COMPLETE |
 | E7 | Communication and the live change | Docs, slides, demo script and recording; small modules (one rule per file in `domain/rules/`) for a live change | COMPLETE |
 
 ## 4. Assignment 4: functional requirements
@@ -128,3 +128,5 @@ Every requirement of the brief, with where it is implemented, the evidence, and 
 | Behind a hosted proxy chain the per-IP login limit would see the proxy, not the client | Configurable `TRUST_PROXY` | `57d0c0b` |
 | Real-browser review: low colour contrast, colour-only inline links, sideways scroll at 390 px (E6) | Contrast, underline and layout fixes; 0 axe violations (DEC-40) | `ac84ef1` |
 | README, architecture and requirements docs described M3-era status | Rewritten to match the implementation (S1) | M10 docs commit |
+| Live review: the landing page's demo links had accessible names that did not contain their visible text (axe `label-content-name-mismatch`) | Names are now "Sign in as {name} ({role})" | `e461190` |
+| Live recording: the strip's history replay failed for a moment before an approved RFI existed ("Approval segment … refers to an unknown RFI"; VB6) | Facts of RFIs that did not exist yet are left out; regression test | `0738f5c` |

@@ -4,14 +4,15 @@
 
 Approved RFIs are the only source of progress. The server enforces the order in which road layers are built along the chainage, and a dashboard compares planned with actual progress for each package. When a lab test fails after approval (Variant B), the engineer revokes the approval: every layer built on top is flagged **at risk**, and progress drops to match.
 
-![Project manager dashboard](docs/screenshots/02-pm-dashboard.png)
+![RoadTrack landing page](docs/screenshots/00-landing.png)
 
 | | |
 |---|---|
-| **Run it** | `docker compose up --build`, then open http://localhost:8080 ([Getting started](#getting-started)) |
-| **Sign in** | `pm@roadtrack.local` · `engineer3@roadtrack.local` · `contractor.alpha@roadtrack.local` · `admin@roadtrack.local`, password `roadtrack-dev-only` |
-| **Status** | All milestones M0–M10 complete; 2,984 automated tests pass ([results](#test-results)) |
-| **Docs** | [Architecture](docs/ARCHITECTURE.md) · [Requirements compliance](docs/REQUIREMENTS.md) · [Decisions](docs/DECISIONS.md) · [Demo script](docs/DEMO.md) · [Deployment plan](docs/DEPLOYMENT.md) · [Slides](docs/RoadTrack-presentation.pptx) |
+| **Live demo** | **https://roadtrack-rfi-management.vercel.app** (web on Vercel, API on Render, PostgreSQL 17 on Neon). The free API sleeps when idle, so the first request can take about a minute. |
+| **Live sign-in** | Any [demo account](#demo-accounts) with password **`RoadTrack-gx2ed6zy`**, or one click under *Demo accounts* on the sign-in page |
+| **Run it locally** | `docker compose up --build`, then open http://localhost:8080; local password `roadtrack-dev-only` ([Getting started](#getting-started)) |
+| **Status** | All milestones M0–M10 complete and deployed; 2,991 automated tests pass ([results](#test-results)) |
+| **Docs** | [Architecture](docs/ARCHITECTURE.md) · [Requirements compliance](docs/REQUIREMENTS.md) · [Decisions](docs/DECISIONS.md) · [Demo script](docs/DEMO.md) · [Deployment](docs/DEPLOYMENT.md) · [Slides](docs/RoadTrack-presentation.pptx) |
 
 ---
 
@@ -28,12 +29,13 @@ Approved RFIs are the only source of progress. The server enforces the order in 
 9. [Business rules](#business-rules)
 10. [API overview](#api-overview)
 11. [Security](#security)
-12. [Getting started](#getting-started)
-13. [Testing](#testing)
-14. [Assumptions and decisions](#assumptions-and-decisions)
-15. [Deployment](#deployment)
-16. [Limitations and future work](#limitations-and-future-work)
-17. [Repository layout](#repository-layout)
+12. [Demo accounts](#demo-accounts)
+13. [Getting started](#getting-started)
+14. [Testing](#testing)
+15. [Assumptions and decisions](#assumptions-and-decisions)
+16. [Deployment](#deployment)
+17. [Limitations and future work](#limitations-and-future-work)
+18. [Repository layout](#repository-layout)
 
 ---
 
@@ -90,16 +92,18 @@ Progress is `certified = approved − revoked − at risk`, worked out as a unio
 
 ## Screenshots
 
-All screenshots come from the running app in Chromium, using the seeded demo data.
+All screenshots were taken in Chromium on the live deployment, using the seeded demo data.
+
+![Project manager dashboard](docs/screenshots/02-pm-dashboard.png)
 
 | | |
 |---|---|
-| **Sign in**<br>![Sign in](docs/screenshots/01-login.png) | **Strip view**: chainage across, layers down; revoked GSB (dark red) and at-risk layers above (hatched)<br>![Strip view](docs/screenshots/03-strip-view.png) |
+| **Sign in** with one-click demo accounts<br>![Sign in](docs/screenshots/01-login.png) | **Strip view**: chainage across, layers down; revoked GSB (dark red) and at-risk layers above (hatched)<br>![Strip view](docs/screenshots/03-strip-view.png) |
 | **RFI detail**: engineer actions, status history, risk flag and audit trail<br>![RFI detail](docs/screenshots/04-rfi-detail-inspection.png) | **Variant B impact preview** before confirming a revocation<br>![Revocation preview](docs/screenshots/05-variant-b-revocation-preview.png) |
 | **Risk flags** with clear and revoke actions<br>![Risk flags](docs/screenshots/06-risk-flags.png) | **Audit history**: who, what, old, new, when<br>![Audit](docs/screenshots/07-audit-history.png) |
 | **Admin setup**: users and roles<br>![Admin](docs/screenshots/08-admin-setup.png) | **History replay**: the strip as it stood before the revocation<br>![History](docs/screenshots/03b-strip-history.png) |
 
-The full dashboard is at the top of this page. A phone-width view: [`09-mobile-strip.png`](docs/screenshots/09-mobile-strip.png).
+Above: the project manager's dashboard for PKG-2 after the seeded revocation: km done per layer, planned vs actual, stuck stretches and RFIs waiting over 48 h. A phone-width view: [`09-mobile-strip.png`](docs/screenshots/09-mobile-strip.png).
 
 ---
 
@@ -126,6 +130,15 @@ The full dashboard is at the top of this page. A phone-width view: [`09-mobile-s
 - **Defence in depth.** The application checks first and returns a precise message; PostgreSQL enforces the same invariants (DB1–DB19) so that even a bug cannot store invalid data.
 - **One lock per package.** Every write runs under the package's advisory lock with optimistic versions, so two engineers can never both succeed. Reports read one consistent snapshot.
 - **Single origin.** nginx serves the SPA and proxies the API, so cookies are first-party and no CORS is needed.
+
+**Hosted**, the same single-origin design with Vercel in place of nginx:
+
+```
+Browser ──► Vercel (roadtrack-rfi-management.vercel.app)
+              /          → React SPA (static files on the CDN)
+              /api/v1/*  → rewrite ──► Render: Express API (Node 22) ──► Neon: PostgreSQL 17 (Singapore)
+                                        connects as the least-privilege roadtrack_app role
+```
 
 Full design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
@@ -207,6 +220,27 @@ Details: [ARCHITECTURE §15](docs/ARCHITECTURE.md#15-security).
 
 ---
 
+## Demo accounts
+
+Seven seeded users cover every role. The password depends on where you sign in:
+
+| Where | Password |
+|---|---|
+| Live demo, https://roadtrack-rfi-management.vercel.app | `RoadTrack-gx2ed6zy` |
+| Local (`docker compose up`, or the dev servers) | `roadtrack-dev-only`, or your `SEED_USER_PASSWORD` |
+
+| E-mail | Role | Good for |
+|---|---|---|
+| `contractor.alpha@roadtrack.local` (Arjun) | Contractor, PKG-1 | Raising RFIs, the layer-rule refusal, revisions |
+| `contractor.beta@roadtrack.local` (Bina) | Contractor, PKG-2 | Resubmitting Variant B rework |
+| `engineer1@roadtrack.local` (Esha) | Engineer, PKG-1 and PKG-2 | Scheduling, inspecting, approving, rejecting, partial approval |
+| `engineer2@roadtrack.local` (Ravi) | Engineer, PKG-1 | The second engineer in the simultaneous-approval test |
+| `engineer3@roadtrack.local` (Meera) | Engineer, PKG-2 | Variant B: revoking an approval, clearing at-risk flags |
+| `pm@roadtrack.local` (Prakash) | Project manager | Dashboard, strip view, history, monthly plan, audit |
+| `admin@roadtrack.local` (Asha) | Admin | Users, companies, projects, packages, layer order |
+
+These are public demo credentials, not secrets. Every visitor shares the live data, which is reset to the seed from time to time ([DEPLOYMENT.md](docs/DEPLOYMENT.md#notes)).
+
 ## Getting started
 
 ### Prerequisites
@@ -225,7 +259,7 @@ Startup order: `db` (healthy) → `migrate` (applies the migrations as the schem
 
 ### Sample data (loaded automatically)
 
-**Users** (password `roadtrack-dev-only`, or your `SEED_USER_PASSWORD`):
+**Users** (password `roadtrack-dev-only`, or your `SEED_USER_PASSWORD`; see [Demo accounts](#demo-accounts)):
 
 | E-mail | Role | Scope |
 |---|---|---|
@@ -296,19 +330,19 @@ npm run dev -w @roadtrack/web                            # web on :5173, proxies
 - **Database:** every rule DB1–DB19 accepts the valid case and refuses the invalid one with the exact SQLSTATE; grants; concurrency; the seed run twice; SQL formulas cross-checked against the domain.
 - **API:** every command with role, scope, status and stale-version refusals; the **panel scenario** end to end; the **full Variant B walkthrough** (revoke → flags → km drop → resolve → recovery, and as-of history) over HTTP; reports; admin; security (cookies, CSRF, origins, JWT tampering, rate limits).
 - **Web:** Testing Library suites for every screen against a fake server.
-- **Real browser** ([`tools/demo`](tools/demo)): Chromium + axe WCAG 2.1 AA scan of every screen, keyboard-only sign-in, a phone-width check, and the recorded demo.
+- **Real browser** ([`tools/demo`](tools/demo)): Chromium + axe WCAG 2.1 AA scan of every screen, keyboard-only sign-in, a phone-width check, and the recorded demo. Both scripts run against the local stack or the live deployment.
 
 ### Test results
 
-Measured on 2026-12-03 at the final M10 verification (Node 22.18, PostgreSQL 17.12). Every command exited 0.
+Measured on 2026-12-03 at the final submission verification (Node 22.18, PostgreSQL 17.12). Every command exited 0.
 
 | Suite | Files | Tests | Result |
 |---|---:|---:|---|
 | Shared unit (with coverage) | 7 | 291 | pass |
 | API unit (with coverage) | 38 | 1,588 | pass |
-| Web unit | 11 | 59 | pass |
-| API + PostgreSQL integration | 39 | 1,046 | pass |
-| **Total** | **95** | **2,984** | **pass** |
+| Web unit | 12 | 65 | pass |
+| API + PostgreSQL integration | 39 | 1,047 | pass |
+| **Total** | **96** | **2,991** | **pass** |
 
 **Domain coverage gate** (`apps/api/src/domain`, `packages/shared/src`; no exclusions):
 
@@ -323,13 +357,14 @@ The two uncovered branches are unreachable defensive tie-breakers ([DEC-08](docs
 
 **Also verified:**
 - **Database.** Migrations on a fresh database; `db:drift` reports *No difference detected*. The seed run twice: the first creates 12 RFIs, 1 revocation and 2 plans; the second creates nothing.
-- **Real-browser review.** 0 axe violations on all 19 screens across all roles, no horizontal scroll at 390 px, and keyboard-only sign-in works.
-- **Recorded run.** The panel scenario and Variant B pass in a real browser ([DEMO.md](docs/DEMO.md)).
-- **CI.** GitHub Actions runs lint, format, coverage, web tests and the build; then migrations, drift, seed ×2 and the integration suites on PostgreSQL 17; then a `docker compose up --wait` smoke test from a clean volume. Docker is not available on the machine used for the M10 run, so Compose is verified by that CI job.
+- **Real-browser review on the live site.** 20 screens across all roles, including the landing page: 0 axe violations after the fix in `e461190`, no horizontal scroll at 390 px, keyboard-only sign-in works. The only console entry is the expected 401 from the signed-out session check.
+- **Recorded run on the live site.** The panel scenario, Variant B and its resolution pass in Chromium against https://roadtrack-rfi-management.vercel.app ([DEMO.md](docs/DEMO.md)).
+- **Production.** All seven accounts sign in through Vercel; cookies are `__Host-`, Secure, HttpOnly and SameSite=Strict; a foreign `Origin` is refused with 403; the API connects as `roadtrack_app`, which has no owner, superuser or role-membership privileges.
+- **CI.** GitHub Actions runs lint, format, coverage, web tests and the build; then migrations, drift, seed ×2 and the integration suites on PostgreSQL 17; then a `docker compose up --wait` smoke test from a clean volume. Docker is not available on the machine used for the final run, so Compose is verified by that CI job.
 
 ## Assumptions and decisions
 
-Where the brief was open, RoadTrack makes a choice and records it ([ARCHITECTURE §22](docs/ARCHITECTURE.md#22-assumptions-and-deliberate-deviations-from-the-pdf), [DECISIONS.md](docs/DECISIONS.md), DEC-01 to DEC-40). The main ones:
+Where the brief was open, RoadTrack makes a choice and records it ([ARCHITECTURE §22](docs/ARCHITECTURE.md#22-assumptions-and-deliberate-deviations-from-the-pdf), [DECISIONS.md](docs/DECISIONS.md), DEC-01 to DEC-41). The main ones:
 
 - **Revoke is an extra transition** (APPROVED / PARTLY_APPROVED → PARTLY_APPROVED / REVOKED), as Variant B requires.
 - **"Approved below" means certified** (approved minus at risk). This is identical to the brief until a revocation happens.
@@ -343,7 +378,15 @@ Where the brief was open, RoadTrack makes a choice and records it ([ARCHITECTURE
 
 ## Deployment
 
-Locally: `docker compose up` (above). A hosted deployment is **planned but not executed**: Vercel for the web app, Render for the API, and Neon PostgreSQL 17, all on free tiers. Vercel rewrites `/api/*` to Render, so the single-origin cookie and CSRF design is unchanged, and the API connects as the least-privilege `roadtrack_app` role, never as the owner. Step-by-step checklist: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+**Live at https://roadtrack-rfi-management.vercel.app**, on free tiers:
+
+| Part | Service | Notes |
+|---|---|---|
+| Web | Vercel | Builds `apps/web` from [`vercel.json`](vercel.json) and rewrites `/api/*` to Render, so cookies stay first-party (`__Host-`, Secure, SameSite=Strict) and no CORS is needed |
+| API | Render (Node 22 web service) | `NODE_ENV=production`, a random `JWT_SECRET`, `ALLOWED_ORIGINS` set to the Vercel origin, `TRUST_PROXY=2`; sleeps after 15 idle minutes |
+| Database | Neon PostgreSQL 17 (Singapore) | Migrations run as the owner; the API and the seed connect as the least-privilege `roadtrack_app` role, never as the owner |
+
+Secrets are kept only in the Render dashboard and in a private file outside the repository. Setup steps, the smoke test and how to reset the demo data: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Locally, `docker compose up` runs the same stack (above).
 
 ## Limitations and future work
 
@@ -352,7 +395,8 @@ Locally: `docker compose up` (above). A hosted deployment is **planned but not e
 - **No attachments.** Photos and lab reports are referenced by a text reference, not uploaded.
 - **Global layer order** for all packages. Per-package layer sets would need a schema change.
 - **Notifications** (e-mail or push for new RFIs, flags or 48-hour waits) are not included.
-- **Not hosted yet:** the deployment plan is ready, but no services are provisioned.
+- **Free hosting.** The API sleeps after 15 idle minutes (the next request then takes about a minute), and every visitor shares the live demo data until it is reset.
+- **Future scope:** the weekly PDF report and strip export, lab-report attachments, per-package layer sets, notifications, and a shared rate-limit store for more than one API instance.
 
 ## Repository layout
 
@@ -366,6 +410,7 @@ packages/shared    Shared by API and web: chainage, interval maths, enums, Zod s
 docker/            Database first-run init (application role, test database)
 docs/              ARCHITECTURE, REQUIREMENTS (compliance), DECISIONS, DEMO, DEPLOYMENT,
                    screenshots/, RoadTrack-presentation.pptx
+vercel.json        Vercel build and the /api rewrite to the Render API
 tools/demo         Real-browser review and the recorded demo (Playwright; not part of the app)
 .github/workflows  CI: lint, format, coverage, build, PostgreSQL integration, Compose smoke test
 ```

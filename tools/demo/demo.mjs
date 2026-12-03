@@ -52,7 +52,7 @@ async function say(text, ms = 4000, p = page) {
     }
     el.textContent = t;
   }, text);
-  await pause(ms * 1.6);
+  await pause(ms * 1.2);
 }
 
 async function login(email, p = page) {
@@ -86,8 +86,20 @@ function tomorrowAt(hhmm) {
   return `${d.toISOString().slice(0, 10)}T${hhmm}`;
 }
 
+/** GET an API path as the signed-in user; retries a dropped connection (hosted proxies). */
+async function apiGet(apiPath, p = page) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await (await p.request.get(`${BASE}/api/v1${apiPath}`)).json();
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await pause(2000);
+    }
+  }
+}
+
 async function rfisOf(packageId, p = page) {
-  return (await (await p.request.get(`${BASE}/api/v1/rfis?packageId=${packageId}`)).json()).rfis;
+  return (await apiGet(`/rfis?packageId=${packageId}`, p)).rfis;
 }
 
 async function scheduleAndInspect(notes, hhmm) {
@@ -328,9 +340,7 @@ try {
     await page.getByRole('button', { name: 'Clear flag', exact: true }).click();
     await clear.waitFor({ state: 'detached' });
   }
-  evidence.VB_open_flags_after = (
-    await (await page.request.get(`${BASE}/api/v1/risk-flags?packageId=2&open=true`)).json()
-  ).flags.length;
+  evidence.VB_open_flags_after = (await apiGet('/risk-flags?packageId=2&open=true')).flags.length;
   await say('Risk resolved: the flags are closed with a note, and the approvals count again', 3500);
   await logout();
 
