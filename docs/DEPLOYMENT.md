@@ -1,111 +1,158 @@
-# RoadTrack: Deployment plan (not yet deployed)
+# RoadTrack: Live deployment (Vercel + Render + Neon)
 
-> **Status: prepared, not executed.** No hosted services have been provisioned. This plan records what the code requires for a hosted deployment on **Vercel (web) + Render (API) + managed PostgreSQL 17**. The local one-command start (`docker compose up`) is unchanged and remains the reference environment.
-
-## 1. Target topology
+A free-tier deployment for showcasing RoadTrack. The local one-command start (`docker compose up`) is unchanged.
 
 ```
-Browser ──HTTPS──► Vercel  (roadtrack-<name>.vercel.app)
-                    ├─ /            → static SPA (apps/web/dist)
-                    └─ /api/*       → rewrite (proxy) → Render web service (Node 22, Express API)
-                                                         └─► managed PostgreSQL 17 (TLS)
+Browser ──► Vercel (SPA)  ── /api/* rewrite ──►  Render (Express API)  ──►  Neon (PostgreSQL 17)
 ```
 
-**Why the rewrite matters.** RoadTrack's security design assumes **one origin** (ARCHITECTURE §15):
-- the session cookie is `__Host-rt_session`, HttpOnly, Secure and SameSite=Strict;
-- the CSRF cookie and token are bound to the session;
-- writes are checked against `ALLOWED_ORIGINS`;
-- no CORS.
+- **One origin.** The browser only talks to the Vercel domain, and Vercel proxies `/api/*` to Render. The cookie, CSRF and origin checks work unchanged, and no CORS is needed.
+- **Least privilege (DB15).** The API connects as **`roadtrack_app`**, never as the database owner. The migrations create that role with its DB15 grants. The owner (`neondb_owner`) is used only to run migrations.
+- **Secrets stay out of Git.** Connection strings, passwords and `JWT_SECRET` live only in Render's environment settings and in your local terminal session.
 
-A Vercel rewrite of `/api/*` to Render keeps all of this intact:
-- The browser only ever talks to the Vercel domain, so the cookies are first-party there. `__Host-` works because the site is HTTPS with no `Domain` attribute.
-- The API sees the browser's `Origin` header unchanged.
-- No CORS configuration is needed. Calling Render directly from the browser would need cross-site cookies (SameSite=None) and CORS, which weakens the design. **Do not do that.**
+## 1. Neon: database
 
-## 2. Database: managed PostgreSQL 17
+1. Create a project: **Postgres 17**, region **AWS Europe Central (Frankfurt)** (or the region nearest your users; use the matching Render region later).
+2. In **Connect**, turn **Connection pooling off**, so the host has no `-pooler` in it. The API sets a startup option that the pooler does not pass through.
+3. Copy the connection string (role `neondb_owner`) and keep `?sslmode=require`. If it ends with `&channel_binding=require`, remove that part.
+4. Do **not** create roles in the Neon console: console-created roles get admin rights. The migration creates `roadtrack_app` with plain SQL.
 
-- **Provider.** Render PostgreSQL 17, or any managed PostgreSQL 17 (Neon, Supabase, RDS). The migrations need the `btree_gist` extension; all of these offer it, and migration 1 runs `CREATE EXTENSION IF NOT EXISTS btree_gist`.
-- **TLS.** Append `?sslmode=require` to the connection URLs. `createPrisma` keeps URL parameters and adds its UTC session option to them (`db/connection.js`).
-- **Roles (DB15).** The migrations run as the owner. The API should connect as the least-privilege `roadtrack_app`, which migration 3 creates as NOLOGIN with the right grants. After the first migration, run once as the owner:
-  ```sql
-  ALTER ROLE roadtrack_app LOGIN PASSWORD '<generated>';
-  ```
-  If the provider's owner role cannot alter roles, the API can run as the owner instead. Every trigger, constraint and immutability rule (DB1–DB19) still applies. Only the grant layer, DB15, is lost; record that in the deployment notes.
-- **Backups.** Use the provider's daily backups. The audit and fact tables are append-only by design.
+## 2. Database setup (from a local clone, PowerShell)
 
-## 3. API: Render web service
+```powershell
+npm ci
+npm run db:generate -w @roadtrack/api
+
+# 1. Tables, triggers and the roadtrack_app role (as the owner)
+$env:DATABASE_URL = "<owner URL>"
+npm run db:migrate -w @roadtrack/api
+Remove-Item Env:DATABASE_URL
+
+# 2. A password for roadtrack_app
+node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+```
+
+In Neon's **SQL Editor** (as `neondb_owner`), give `roadtrack_app` a login, then confirm it is not owner-equivalent:
+
+```sql
+ALTER ROLE roadtrack_app LOGIN PASSWORD '<password from above>';
+
+-- both must be false
+SELECT has_table_privilege('roadtrack_app', 'audit_log', 'UPDATE') AS can_update_audit,
+       pg_has_role('roadtrack_app', 'neondb_owner', 'MEMBER')     AS is_owner_member;
+```
+
+The **`roadtrack_app` URL** is the owner URL with the user and password replaced:
+`postgresql://roadtrack_app:<password>@<host>/neondb?sslmode=require`
+
+Load the demo data as `roadtrack_app`:
+
+```powershell
+$env:SEED_DATABASE_URL = "<roadtrack_app URL>"
+$env:SEED_USER_PASSWORD = "<demo password to share with visitors>"
+npm run db:seed -w @roadtrack/api
+Remove-Item Env:SEED_DATABASE_URL, Env:SEED_USER_PASSWORD
+```
+
+## 3. Vercel: web app
+
+**Add New → Project**, import the repository, then set:
 
 | Setting | Value |
 |---|---|
-| Runtime | Node 22 (`.nvmrc`), root = repository root (npm workspaces) |
-| Build command | `npm ci && npm run db:generate -w @roadtrack/api` |
-| Pre-deploy command | `npm run db:migrate -w @roadtrack/api` with `DATABASE_URL` = the **owner** URL (Render "pre-deploy"; on plans without it, run migrations as a one-off job before switching traffic) |
-| Start command | `node apps/api/src/server.js` |
-| Health check path | `/api/v1/health` (200 `{status:"ok", db:"ok"}`) |
-| Instance | 1 instance. The login rate limiter is in memory (DEC-28); more instances need a shared store first |
+| Root Directory | *(blank: the repository root)* |
+| Framework Preset | Vite |
+| Install Command | `npm ci` |
+| Build Command | `npm run build -w @roadtrack/web` |
+| Output Directory | `apps/web/dist` |
+| Node.js Version | 22.x |
 
-**Environment variables (API):**
+Deploy and note the production domain, e.g. `https://roadtrack-xyz.vercel.app`. Until `vercel.json` is added (step 5), only the sign-in page loads.
+
+## 4. Render: API
+
+**New → Web Service**, connect the repository, then set:
+
+| Setting | Value |
+|---|---|
+| Branch | `main` |
+| Region | the same as Neon (Frankfurt) |
+| Runtime / Instance | Node / Free |
+| Root Directory | *(blank)* |
+| Build Command | `npm ci --include=dev && npm run db:generate -w @roadtrack/api` |
+| Start Command | `node apps/api/src/server.js` |
+| Health Check Path | `/api/v1/health` |
+
+`--include=dev` is needed because `NODE_ENV=production` would otherwise skip the Prisma CLI that generates the client.
+
+**Environment variables (Render only, never in Git):**
 
 | Variable | Value |
 |---|---|
-| `NODE_ENV` | `production`: enables `__Host-` cookies, Secure and the production guards; the development clock and the seed are refused |
-| `DATABASE_URL` | the `roadtrack_app` connection URL (`…?sslmode=require`) |
-| `JWT_SECRET` | 48 random bytes, e.g. `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`. The API refuses short, default or low-variety secrets |
-| `ALLOWED_ORIGINS` | `https://roadtrack-<name>.vercel.app` (https only in production; add a custom domain if used) |
-| `TRUST_PROXY` | number of proxy hops in front of the API: Vercel's edge and Render's load balancer, so **`2`**. It decides which `X-Forwarded-For` entry is the client IP for the per-IP login limit. Verify after the first deploy and adjust. Until then the per-e-mail limit still applies |
-| `LOG_LEVEL` | `info` |
-| `PORT` | set by Render |
+| `NODE_ENV` | `production` |
+| `NODE_VERSION` | `22` |
+| `DATABASE_URL` | the **`roadtrack_app`** URL (never the owner URL) |
+| `JWT_SECRET` | output of `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
+| `ALLOWED_ORIGINS` | the exact Vercel domain from step 3, e.g. `https://roadtrack-xyz.vercel.app` |
+| `TRUST_PROXY` | `2` (Vercel's proxy plus Render's) |
 
-## 4. Web: Vercel project
+Deploy, then open `https://<service>.onrender.com/api/v1/health`. It should return `{"status":"ok","db":"ok"}`.
 
-| Setting | Value |
-|---|---|
-| Root directory | repository root (the web app imports `@roadtrack/shared` from the workspace) |
-| Install command | `npm ci` |
-| Build command | `npm run build -w @roadtrack/web` |
-| Output directory | `apps/web/dist` |
-| Node version | 22 |
+## 5. Connect the web app to the API
 
-`vercel.json` at the repository root, to be added at deployment time with the real Render URL:
+Add `vercel.json` at the repository root with the exact Render URL, then commit and push. Vercel redeploys on its own.
 
 ```json
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://<render-service>.onrender.com/api/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/api/:path*", "destination": "https://<service>.onrender.com/api/:path*" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
+    { "source": "/api/(.*)", "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }] },
     {
       "source": "/assets/(.*)",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
     }
   ]
 }
 ```
 
-The second rewrite is the SPA fallback (client-side routes such as `/rfis/…`), equivalent to nginx's `try_files … /index.html`. The web app needs no environment variables in production: it calls the relative `/api/v1` path.
+What each part does:
+- **First rewrite:** proxies the API.
+- **Second rewrite:** the single-page-app fallback, so deep links reload.
+- **Caching header on `/api`:** stops Vercel from caching API responses.
+- **Remaining headers:** the same static-asset caching and security headers nginx sets locally.
 
-## 5. Sample data on the hosted demo
+## 6. Smoke test
 
-The seed refuses `NODE_ENV=production` on purpose. To load the demo story into the hosted database once, run it from a trusted machine:
+1. `https://<vercel-domain>/api/v1/health` returns `{"status":"ok","db":"ok"}`.
+2. Sign in as `pm@roadtrack.local` with the demo password. In DevTools, the `__Host-rt_session` cookie is HttpOnly, Secure and SameSite=Strict.
+3. Follow [DEMO.md](DEMO.md):
+   - the contractor's WMM RFI is refused ("GSB not approved…");
+   - an engineer's partial approval works;
+   - a Variant B revocation previews and flags the layers above;
+   - the dashboard drops to match.
+4. Sign out, and reload a deep link such as `/rfis`.
 
-```bash
-SEED_DATABASE_URL='<roadtrack_app URL>?sslmode=require' NODE_ENV=development \
-SEED_USER_PASSWORD='<a demo password to share with the panel>' npm run db:seed -w @roadtrack/api
-```
+## Notes
 
-The demo timestamps (October–November 2026) make the 30-day stuck-stretch and 48-hour rules visible without the development clock, which production never enables (BR-63).
-
-## 6. Verification after deploying
-
-1. `GET https://<vercel-domain>/api/v1/health` returns `{"status":"ok","db":"ok"}`.
-2. Sign in from a browser. The `Set-Cookie` headers show `__Host-rt_session` and `__Host-rt_csrf` with `Secure; HttpOnly; SameSite=Strict`.
-3. Panel steps 2–4 behave as locally: the refusal text, km done 0.3, and two browsers approving at once.
-4. A write sent with a foreign `Origin` gets 403 `ORIGIN_NOT_ALLOWED`; one without a CSRF token gets 403 `CSRF_TOKEN_INVALID`.
-5. `docker compose up` still works locally, unchanged.
-
-## 7. Known hosting constraints
-
-- **Cold starts.** On free tiers Render instances sleep, and the first request takes several seconds. Warm the service before a live demo.
-- **One API instance** while login rate limiting is in memory.
-- **Proxy hops.** `TRUST_PROXY` must match the real hop count. Too low and every client shares one rate-limit key; too high and clients can spoof their IP.
+- **Cold starts.** Render's free service sleeps after 15 idle minutes, and the first request then takes about a minute. Neon suspends after 5 idle minutes and wakes quickly. Open the site shortly before sharing it.
+- **Free limits.**
+  - **Neon:** 1 GB, 100 compute-hours a month, no expiry. Its docs warn that free projects inactive for 90 days may be deleted.
+  - **Render:** a free web service, one instance (the login rate limiter is in memory).
+  - **Cost:** $0.
+- **Resetting the demo data** (visitors can revoke approvals, which cannot be undone). The role and its password survive the reset:
+  ```powershell
+  $env:DATABASE_URL = "<owner URL>"; npx -w @roadtrack/api prisma migrate reset --force; Remove-Item Env:DATABASE_URL
+  ```
+  Then run the seed again as in step 2.
+- **Preview deployments** on Vercel have other domains, so their writes are refused (403). Only the production domain works.

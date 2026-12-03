@@ -343,7 +343,7 @@ Where the brief was open, RoadTrack makes a choice and records it ([ARCHITECTURE
 
 ## Deployment
 
-Locally: `docker compose up` (above). A hosted deployment is **planned but not executed**: Vercel for the web app, Render for the API, and managed PostgreSQL 17. Vercel rewrites `/api/*` to Render, so the single-origin cookie and CSRF design is unchanged. The plan covers environment variables, build and start commands, migrations, the least-privilege role, health checks, `TRUST_PROXY`, and the post-deploy checks: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+Locally: `docker compose up` (above). A hosted deployment is **planned but not executed**: Vercel for the web app, Render for the API, and Neon PostgreSQL 17, all on free tiers. Vercel rewrites `/api/*` to Render, so the single-origin cookie and CSRF design is unchanged, and the API connects as the least-privilege `roadtrack_app` role, never as the owner. Step-by-step checklist: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ## Limitations and future work
 
