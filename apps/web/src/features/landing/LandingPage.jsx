@@ -719,7 +719,7 @@ export function LandingPage() {
                       to="/login"
                       state={{ demoEmail: a.email }}
                       className={buttonClass('secondary', 'shrink-0')}
-                      aria-label={`Sign in as ${a.role}, ${a.name}`}
+                      aria-label={`Sign in as ${a.name.split(' ')[0]} (${a.role})`}
                     >
                       Sign in as {a.name.split(' ')[0]}
                     </Link>

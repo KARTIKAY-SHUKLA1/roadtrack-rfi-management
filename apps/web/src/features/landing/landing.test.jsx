@@ -55,7 +55,9 @@ describe('public landing page', () => {
   it('"Sign in as" a demo account opens sign-in with its email and the demo password filled in', async () => {
     fakeServer(signedOut);
     render(<App initialEntries={['/']} />);
-    fireEvent.click(await screen.findByRole('link', { name: /sign in as project manager/i }));
+    fireEvent.click(
+      await screen.findByRole('link', { name: /sign in as prakash \(project manager\)/i }),
+    );
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByLabelText(/^Email/)).toHaveValue('pm@roadtrack.local');
     expect(screen.getByLabelText(/^Password/)).toHaveValue(LOCAL_DEMO_PASSWORD);

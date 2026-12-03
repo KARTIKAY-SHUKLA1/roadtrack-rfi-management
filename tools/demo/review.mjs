@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const out = process.argv[2] ?? 'out';
 const BASE = process.argv[3] ?? 'http://localhost:4173';
-const PASSWORD = 'roadtrack-dev-only';
+const PASSWORD = process.env.ROADTRACK_DEMO_PASSWORD ?? 'roadtrack-dev-only';
 fs.mkdirSync(out, { recursive: true });
 const report = [];
 
@@ -75,9 +75,11 @@ async function api(page, url) {
 
 const browser = await chromium.launch();
 try {
-  // 1. sign-in page
+  // 0. landing page, 1. sign-in page
   {
     const { context, page } = await newPage(browser);
+    await page.goto(BASE);
+    await capture(page, '00-landing');
     await page.goto(`${BASE}/login`);
     await capture(page, '01-login', { fullPage: false });
     await context.close();
