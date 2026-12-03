@@ -12,7 +12,7 @@ Browser ──► Vercel (SPA)  ── /api/* rewrite ──►  Render (Express
 
 ## 1. Neon: database
 
-1. Create a project: **Postgres 17**, region **AWS Europe Central (Frankfurt)** (or the region nearest your users; use the matching Render region later).
+1. Create a project: **Postgres 17**, region **AWS Asia Pacific (Singapore)** (this deployment; or the region nearest your users, matched on Render).
 2. In **Connect**, turn **Connection pooling off**, so the host has no `-pooler` in it. The API sets a startup option that the pooler does not pass through.
 3. Copy the connection string (role `neondb_owner`) and keep `?sslmode=require`. If it ends with `&channel_binding=require`, remove that part.
 4. Do **not** create roles in the Neon console: console-created roles get admin rights. The migration creates `roadtrack_app` with plain SQL.
@@ -56,18 +56,18 @@ Remove-Item Env:SEED_DATABASE_URL, Env:SEED_USER_PASSWORD
 
 ## 3. Vercel: web app
 
-**Add New → Project**, import the repository, then set:
+**Add New → Project** and import the repository. **Root Directory: leave it as the repository root.** This is an npm-workspaces monorepo: the lockfile and the `@roadtrack/shared` package the web app imports live at the root, so `apps/web` cannot be built on its own.
 
-| Setting | Value |
+The build settings are in [`vercel.json`](../vercel.json), so the dashboard needs no overrides:
+
+| Setting | Value (from `vercel.json`) |
 |---|---|
-| Root Directory | *(blank: the repository root)* |
 | Framework Preset | Vite |
 | Install Command | `npm ci` |
 | Build Command | `npm run build -w @roadtrack/web` |
 | Output Directory | `apps/web/dist` |
-| Node.js Version | 22.x |
 
-Deploy and note the production domain, e.g. `https://roadtrack-xyz.vercel.app`. Until `vercel.json` is added (step 5), only the sign-in page loads.
+No environment variables: the web app calls the relative path `/api/v1`. Deploy and note the production domain. It must equal Render's `ALLOWED_ORIGINS` exactly.
 
 ## 4. Render: API
 
@@ -76,7 +76,7 @@ Deploy and note the production domain, e.g. `https://roadtrack-xyz.vercel.app`. 
 | Setting | Value |
 |---|---|
 | Branch | `main` |
-| Region | the same as Neon (Frankfurt) |
+| Region | the same as Neon (this deployment: Singapore) |
 | Runtime / Instance | Node / Free |
 | Root Directory | *(blank)* |
 | Build Command | `npm ci --include=dev && npm run db:generate -w @roadtrack/api` |
@@ -100,31 +100,7 @@ Deploy, then open `https://<service>.onrender.com/api/v1/health`. It should retu
 
 ## 5. Connect the web app to the API
 
-Add `vercel.json` at the repository root with the exact Render URL, then commit and push. Vercel redeploys on its own.
-
-```json
-{
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "https://<service>.onrender.com/api/:path*" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
-  ],
-  "headers": [
-    { "source": "/api/(.*)", "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }] },
-    {
-      "source": "/assets/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
-    },
-    {
-      "source": "/(.*)",
-      "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
-      ]
-    }
-  ]
-}
-```
+[`vercel.json`](../vercel.json) at the repository root rewrites `/api/*` to the Render service (`https://roadtrack-rfi-management.onrender.com`). If the Render URL ever changes, update the destination, then commit and push; Vercel redeploys on its own.
 
 What each part does:
 - **First rewrite:** proxies the API.
