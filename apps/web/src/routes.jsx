@@ -2,6 +2,7 @@ import { Navigate } from 'react-router';
 import { ROLES } from '@roadtrack/shared';
 import { AppShell } from './components/AppShell.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
+import { LandingPage } from './features/landing/LandingPage.jsx';
 import {
   HomeRedirect,
   NotFoundPage,
@@ -22,8 +23,12 @@ const reports = (name) => ({
   lazy: async () => ({ Component: (await import('./features/reports/pages.js'))[name] }),
 });
 
-/** The route tree (react-router library mode). Everything but /login needs a session. */
+/**
+ * The route tree (react-router library mode). Public: / (landing page; signed-in
+ * users go on to /home) and /login. Everything else needs a session.
+ */
 export const routes = [
+  { path: '/', element: <LandingPage /> },
   { path: '/login', element: <LoginPage /> },
   {
     element: <RequireAuth />,
@@ -31,7 +36,7 @@ export const routes = [
       {
         element: <AppShell />,
         children: [
-          { index: true, element: <HomeRedirect /> },
+          { path: 'home', element: <HomeRedirect /> },
           { path: 'dashboard', ...reports('DashboardPage') },
           { path: 'strip', ...reports('StripPage') },
           { path: 'risk-flags', ...reports('RiskFlagsPage') },

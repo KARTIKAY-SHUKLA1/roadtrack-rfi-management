@@ -5,6 +5,7 @@ import { useAuth } from '../features/auth/AuthContext.jsx';
 import { ROLE_LABEL } from '../lib/format.js';
 import { Button } from './Button.jsx';
 import { Footer } from './HealthBadge.jsx';
+import { Logo } from './Logo.jsx';
 import { useRiskFlags } from '../features/flags/api.js';
 
 const navClass = ({ isActive }) =>
@@ -53,13 +54,14 @@ export function AppShell() {
       >
         Skip to content
       </a>
-      <header className="border-b border-slate-200 bg-white">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/80">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
           <NavLink
-            to="/"
-            className="text-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-600"
+            to="/home"
+            aria-label="RoadTrack home"
+            className="rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
           >
-            RoadTrack
+            <Logo />
           </NavLink>
           <nav aria-label="Main" className="flex flex-1 flex-wrap items-center gap-1">
             <NavLink to="/dashboard" className={navClass}>
@@ -86,7 +88,17 @@ export function AppShell() {
             )}
           </nav>
           <div className="flex items-center gap-3">
-            <div className="text-right leading-tight">
+            <span
+              aria-hidden="true"
+              className="hidden h-8 w-8 items-center justify-center rounded-full bg-sky-100 text-xs font-semibold text-sky-800 sm:flex"
+            >
+              {(user?.name ?? '')
+                .split(' ')
+                .map((w) => w[0])
+                .join('')
+                .slice(0, 2)}
+            </span>
+            <div className="text-right leading-tight sm:text-left">
               <p className="text-sm font-medium text-slate-900">{user?.name}</p>
               <p className="text-xs text-slate-500">{ROLE_LABEL[user?.role] ?? user?.role}</p>
             </div>
